@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
-import { getStorageToken, ThrottlerStorageService } from '@nestjs/throttler';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import * as argon2 from 'argon2';
@@ -9,6 +8,7 @@ import { AppModule } from '../src/app.module.js';
 import { configureApplication } from '../src/configure-app.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
 import { EmailService } from '../src/auth/email.service.js';
+import { resetThrottlerForIntegration } from './reset-throttler.js';
 
 describe('reservations against real PostgreSQL', { timeout: 30000 }, () => {
   let app: INestApplication;
@@ -107,6 +107,7 @@ describe('reservations against real PostgreSQL', { timeout: 30000 }, () => {
     configureApplication(app);
     await app.init();
     db = app.get(PrismaService);
+    await resetThrottlerForIntegration(db);
     locationId = (
       await db.location.create({
         data: { name: `Reservations ${randomUUID()}`, type: 'LOCALIDAD' },
@@ -116,9 +117,9 @@ describe('reservations against real PostgreSQL', { timeout: 30000 }, () => {
       .id;
     organizerId = (await player()).id;
   });
-  beforeEach(() => {
+  beforeEach(async () => {
     // Independent cases retain the real guard without consuming each other's quota.
-    app.get<ThrottlerStorageService>(getStorageToken()).onApplicationShutdown();
+    await resetThrottlerForIntegration(db);
   });
   afterAll(async () => {
     if (db) {
@@ -1455,9 +1456,7 @@ describe('reservations against real PostgreSQL', { timeout: 30000 }, () => {
       ).toEqual(participants);
       expect(await db.matchChange.count({ where: { matchId: id } })).toBe(0);
       // Independent fixture groups need independent real-login quota.
-      app
-        .get<ThrottlerStorageService>(getStorageToken())
-        .onApplicationShutdown();
+      await resetThrottlerForIntegration(db);
     }
   });
   it('serializes organizer cancellation against booking, individual cancellation, capacity edits and another cancellation', async () => {
@@ -1517,9 +1516,7 @@ describe('reservations against real PostgreSQL', { timeout: 30000 }, () => {
           where: { matchId: id, event: 'CANCELLED' },
         }),
       ).toBe(1);
-      app
-        .get<ThrottlerStorageService>(getStorageToken())
-        .onApplicationShutdown();
+      await resetThrottlerForIntegration(db);
     }
   });
   it.each(['reservation', 'publication'] as const)(

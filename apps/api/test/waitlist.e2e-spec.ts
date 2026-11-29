@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
-import { getStorageToken, ThrottlerStorageService } from '@nestjs/throttler';
 import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import * as argon2 from 'argon2';
@@ -9,6 +8,7 @@ import { configureApplication } from '../src/configure-app.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
 import { EmailService } from '../src/auth/email.service.js';
 import { isolatedDatabaseUrl } from './isolated-database.js';
+import { resetThrottlerForIntegration } from './reset-throttler.js';
 import { WaitlistService } from '../src/waitlist/waitlist.service.js';
 import { WaitlistEventsService } from '../src/waitlist/waitlist-events.service.js';
 
@@ -147,6 +147,7 @@ describe(
       configureApplication(app);
       await app.init();
       db = app.get(PrismaService);
+      await resetThrottlerForIntegration(db);
       locationId = (
         await db.location.create({
           data: { name: `Waitlist ${randomUUID()}`, type: 'LOCALIDAD' },
@@ -177,15 +178,11 @@ describe(
         ).toBe(200);
         await browser.prepare();
         actors.push({ id: user.id, browser });
-        app
-          .get<ThrottlerStorageService>(getStorageToken())
-          .onApplicationShutdown();
+        await resetThrottlerForIntegration(db);
       }
     });
-    beforeEach(() => {
-      app
-        .get<ThrottlerStorageService>(getStorageToken())
-        .onApplicationShutdown();
+    beforeEach(async () => {
+      await resetThrottlerForIntegration(db);
     });
     afterAll(async () => {
       if (db) {

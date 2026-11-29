@@ -12,6 +12,8 @@ import { SportsModule } from './sports/sports.module.js';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { APP_GUARD } from '@nestjs/core';
 import { NotificationsModule } from './notifications/notifications.module.js';
+import { PostgresThrottlerStorage } from './common/http/postgres-throttler.storage.js';
+import { PrismaService } from './prisma/prisma.module.js';
 
 @Module({
   imports: [
@@ -23,7 +25,13 @@ import { NotificationsModule } from './notifications/notifications.module.js';
     SportsModule,
     NotificationsModule,
     WaitlistModule,
-    ThrottlerModule.forRoot([{ name: 'default', ttl: 60000, limit: 100 }]),
+    ThrottlerModule.forRootAsync({
+      inject: [PrismaService],
+      useFactory: (prisma: PrismaService) => ({
+        throttlers: [{ name: 'default', ttl: 60000, limit: 100 }],
+        storage: new PostgresThrottlerStorage(prisma),
+      }),
+    }),
     ConfigModule.forRoot({
       cache: true,
       isGlobal: true,

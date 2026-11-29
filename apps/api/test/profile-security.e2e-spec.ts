@@ -1,7 +1,6 @@
 import { isolatedDatabaseUrl } from './isolated-database.js';
 import { randomUUID } from 'node:crypto';
 import { Test } from '@nestjs/testing';
-import { getStorageToken, ThrottlerStorageService } from '@nestjs/throttler';
 import type { INestApplication } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import * as argon2 from 'argon2';
@@ -11,6 +10,7 @@ import { configureApplication } from '../src/configure-app.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
 import { AuthService } from '../src/auth/auth.service.js';
 import { EmailService } from '../src/auth/email.service.js';
+import { resetThrottlerForIntegration } from './reset-throttler.js';
 
 describe('profile and password security against real PostgreSQL', { timeout: 30_000 }, () => {
   let app: INestApplication;
@@ -56,9 +56,9 @@ describe('profile and password security against real PostgreSQL', { timeout: 30_
     app = module.createNestApplication(); configureApplication(app); await app.init(); db = app.get(PrismaService);
     for (const name of ['Profile Tolosa', 'Profile City Bell']) locationIds.push((await db.location.create({ data: { name, type: 'LOCALIDAD' } })).id);
   });
-  beforeEach(() => {
+  beforeEach(async () => {
     // Keep the real guard; independent cases must not consume each other's quota.
-    app.get<ThrottlerStorageService>(getStorageToken()).onApplicationShutdown();
+    await resetThrottlerForIntegration(db);
   });
   afterAll(async () => {
     vi.restoreAllMocks();
