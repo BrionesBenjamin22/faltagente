@@ -1,0 +1,13 @@
+**/local.settings*.json
+**/.env*
+**/*.ts
+**/*.spec.ts
+**/*.test.ts
+test/
+src/
+prisma/seed.ts
+*.md
+Dockerfile*
+vitest.config.*
+nest-cli.json
+tsconfig*.json

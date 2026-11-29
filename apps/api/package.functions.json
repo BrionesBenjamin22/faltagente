@@ -1,0 +1,6 @@
+{
+  "name": "falta-gente-api-functions",
+  "private": true,
+  "type": "module",
+  "main": "apps/api/dist/functions/index.js"
+}

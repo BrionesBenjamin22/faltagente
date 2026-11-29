@@ -640,6 +640,8 @@ Consultar `SECURITY.md`.
 
 Azure es el destino acordado. Los servicios concretos y el mecanismo de CD se definen después de completar CI.
 
+El backend cuenta con una adaptación a Azure Functions Node.js v4 sobre Node 22, conservando el arranque tradicional para Docker y Render. Incluye una fábrica Nest reutilizable, trigger HTTP, timer de lista de espera y throttler compartido en PostgreSQL. El paquete Linux y el host se verifican localmente; la infraestructura y la validación remota permanecen pendientes. Consultar [la adaptación a Functions](../../apps/api/AZURE_FUNCTIONS.md) antes de desplegar: sus migraciones también son necesarias en el runtime tradicional.
+
 ### Database
 
 Neon es el servicio elegido para PostgreSQL en la preparación de despliegue. Se conserva Prisma y se separan conexiones pooled para runtime y directas para migraciones. La base inicial está preparada; la validación E2E remota sigue pendiente por conectividad. Consultar [la integración Neon](../../apps/api/NEON.md). Esta decisión de base no publica ni fija los servicios de frontend y API.

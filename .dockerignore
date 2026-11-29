@@ -3,6 +3,7 @@
 **/.env
 **/.env.*
 !**/.env.example
+**/local.settings*.json
 **/node_modules
 **/.next
 **/dist
