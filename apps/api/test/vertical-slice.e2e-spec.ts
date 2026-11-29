@@ -9,6 +9,7 @@ import { AppModule } from '../src/app.module.js';
 import { configureApplication } from '../src/configure-app.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
 import { EmailService } from '../src/auth/email.service.js';
+import { resetThrottlerForIntegration } from './reset-throttler.js';
 
 const database = process.env.DATABASE_URL;
 const run = database ? describe : describe.skip;
@@ -90,6 +91,10 @@ run('vertical slice against real PostgreSQL', { timeout: 30_000 }, () => {
 
     laPlata = ciudad.id;
     locationIds.push(laPlata);
+  });
+
+  beforeEach(async () => {
+    await resetThrottlerForIntegration(db);
   });
 
   afterAll(async () => {
@@ -226,7 +231,7 @@ run('vertical slice against real PostgreSQL', { timeout: 30_000 }, () => {
     expect((await browser.send('get', '/auth/session')).body.authenticated).toBe(false);
   });
 
-  it('verifies email once, rejects expired tokens, resets passwords once and revokes sessions', async () => {
+  it('verifies email once, rejects expired tokens, resets passwords once and revokes sessions', { timeout: 60_000 }, async () => {
     const browser = new Browser();
     const { email, id } = await register(browser);
     const verification = emails.find(value => value.to === email && value.kind === 'VERIFY')!.token;

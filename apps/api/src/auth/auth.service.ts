@@ -322,12 +322,17 @@ export class AuthService {
     }
   }
   async forgot(email: string) {
+    const startedAt = Date.now();
     const user = await this.db.user.findUnique({ where: { email } });
     if (user) {
-      void this.issueEmail(user.id, user.email, 'RESET').catch(() => {
+      try {
+        await this.issueEmail(user.id, user.email, 'RESET');
+      } catch {
         this.logger.warn({ event: 'email.dispatch_failed', kind: 'RESET' });
-      });
+      }
     }
+    const remaining = 11_000 - (Date.now() - startedAt);
+    if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
     return {
       message:
         'Si existe una cuenta con ese email, recibirá instrucciones para continuar.',

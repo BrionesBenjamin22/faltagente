@@ -5,12 +5,16 @@ import {
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { functionsDatasourceUrl } from './functions-datasource.js';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleDestroy {
   constructor() {
     // Allow concurrent requests to acquire a transaction without extending its execution timeout.
-    super({ transactionOptions: { maxWait: 10_000 } });
+    super({
+      datasourceUrl: functionsDatasourceUrl(process.env),
+      transactionOptions: { maxWait: 10_000 },
+    });
   }
 
   async onModuleDestroy() {
