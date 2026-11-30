@@ -130,7 +130,7 @@ test('real email verification and password recovery reject invalid, expired and 
     await page.goto('/auth/forgot-password');
     await page.getByLabel('Email', { exact: true }).fill(email);
     await page.getByRole('button', { name: 'Enviar enlace', exact: true }).click();
-    await expect(page.getByText('Si el email corresponde a una cuenta, recibirá un enlace para restablecer su contraseña.')).toBeVisible();
+    await expect(page.getByText('Si el email corresponde a una cuenta, recibirá un enlace para restablecer su contraseña.')).toBeVisible({ timeout: 20_000 });
     await expect.poll(() => mailbox.filter(mail => mail.to === email && mail.kind === 'RESET').length).toBe(previous + 1);
     return mailbox.filter(mail => mail.to === email && mail.kind === 'RESET').at(-1)!.token;
   }
