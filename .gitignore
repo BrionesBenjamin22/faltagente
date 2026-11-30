@@ -17,3 +17,15 @@ coverage/
 
 **/local.settings.json
 /artifacts/
+
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+*.backend.hcl
+crash.log
+crash.*.log
+!*.example.tfvars
+!*.example.backend.hcl
