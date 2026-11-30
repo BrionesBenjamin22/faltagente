@@ -2,6 +2,8 @@
 
 API de Falta Gente construida con NestJS, Express y TypeScript.
 
+El arranque tradicional se conserva para Docker y Render. La adaptación a Azure Functions, su empaquetado Linux y las comprobaciones pendientes antes del traslado productivo se describen en [AZURE_FUNCTIONS.md](AZURE_FUNCTIONS.md).
+
 OpenAPI y correos usan Falta Gente. Los nombres de cookies, emisor/audiencia JWT e identificadores deterministas existentes mantienen compatibilidad; ver [convenciones de identidad](../../docs/agent/NAMING.md).
 
 ## Funcionalidad base
@@ -29,7 +31,7 @@ Copiar los placeholders de `../../.env.example` a un archivo `.env` local. No ve
 | Variable | Contrato |
 | --- | --- |
 | `NODE_ENV` | Obligatoria. `development` o `production`. |
-| `PORT` | Obligatoria. Entero entre `1` y `65535`. |
+| `PORT` | Obligatoria para el servidor tradicional; opcional en Azure Functions. Si está presente, debe ser un entero entre `1` y `65535`. |
 | `CORS_ORIGINS` | Obligatoria. Lista de origins HTTP(S) exactos separada por comas; no acepta `*`, paths ni credenciales embebidas. |
 
 Configuración HTTP local (completar también las variables de persistencia y sesión anteriores):

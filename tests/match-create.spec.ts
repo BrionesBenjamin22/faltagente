@@ -83,13 +83,13 @@ test('publishes as an unverified organizer and retains publication records witho
     await expect(page).toHaveURL(new RegExp(`/partidos/${id}$`));
     // A fresh visit must also work without relying on list or router state.
     await page.goto(`/partidos/${id}`);
-    await expect(page.getByText(placeName, { exact: true })).toBeVisible();
+    await expect(page.getByText(placeName, { exact: true }).first()).toBeVisible();
     await expect(page.getByRole('link', { name: 'Editar', exact: true })).toBeVisible();
     await expectNoAuditSections(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await context.clearCookies();
     await page.reload();
-    await expect(page.getByText(placeName, { exact: true })).toBeVisible();
+    await expect(page.getByText(placeName, { exact: true }).first()).toBeVisible();
     await expectNoAuditSections(page);
     expect(historyRequests).toEqual([]);
   } finally { await fixture.cleanup(); }

@@ -1,15 +1,8 @@
-import { NestFactory } from '@nestjs/core';
-import { AppModule } from './app.module.js';
-import { configureApplication } from './configure-app.js';
 import { ConfigService } from '@nestjs/config';
 import type { Environment } from './config/environment.js';
+import { getApplication } from './application.js';
 
-async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-  app.enableShutdownHooks();
-  configureApplication(app);
-
-  const config = app.get(ConfigService<Environment, true>);
-  await app.listen(config.get('PORT', { infer: true }));
-}
-await bootstrap();
+if (!process.env.PORT) throw new Error('PORT es obligatorio para el servidor HTTP tradicional.');
+const app = await getApplication();
+const config = app.get(ConfigService<Environment, true>);
+await app.listen(config.get('PORT', { infer: true }));

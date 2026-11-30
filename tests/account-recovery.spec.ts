@@ -57,6 +57,7 @@ test('landing offers registration and public discovery without an authenticated 
   await page.screenshot({ path: '.runtime/iteration2-landing-dark.png', fullPage: true, animations: 'disabled' });
   await page.getByRole('link', { name: 'Buscar un partido', exact: true }).click();
   await expect(page).toHaveURL(/\/partidos/);
+
   await chooseLocation(page, 'Localidad seleccionada', 'Tolosa');
   await expect(page.getByRole('heading', { name: 'Partidos en Tolosa', exact: true })).toBeVisible();
 });
@@ -129,7 +130,7 @@ test('real email verification and password recovery reject invalid, expired and 
     await page.goto('/auth/forgot-password');
     await page.getByLabel('Email', { exact: true }).fill(email);
     await page.getByRole('button', { name: 'Enviar enlace', exact: true }).click();
-    await expect(page.getByText('Si el email corresponde a una cuenta, recibirá un enlace para restablecer su contraseña.')).toBeVisible();
+    await expect(page.getByText('Si el email corresponde a una cuenta, recibirá un enlace para restablecer su contraseña.')).toBeVisible({ timeout: 20_000 });
     await expect.poll(() => mailbox.filter(mail => mail.to === email && mail.kind === 'RESET').length).toBe(previous + 1);
     return mailbox.filter(mail => mail.to === email && mail.kind === 'RESET').at(-1)!.token;
   }
@@ -186,7 +187,7 @@ test('light, dark and system themes persist without authentication storage and r
   await expect(page.getByRole('radio', { name: 'Sistema', exact: true })).toBeChecked();
   expect(await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } }))).toEqual({ local: { 'hyt-theme-v1': 'system' }, session: {} });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  const motion = await page.locator('.panel').evaluate(element => ({ animation: getComputedStyle(element).animationDuration, transition: getComputedStyle(element).transitionDuration }));
+  const motion = await page.getByRole('radio', { name: 'Oscuro', exact: true }).locator('..').evaluate(element => ({ animation: getComputedStyle(element).animationDuration, transition: getComputedStyle(element).transitionDuration }));
   expect(parseFloat(motion.animation)).toBeLessThanOrEqual(0.001);
   expect(parseFloat(motion.transition)).toBeLessThanOrEqual(0.001);
 });

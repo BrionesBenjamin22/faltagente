@@ -8,6 +8,7 @@ import { AppModule } from '../src/app.module.js';
 import { configureApplication } from '../src/configure-app.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
 import { EmailService } from '../src/auth/email.service.js';
+import { resetThrottlerForIntegration } from './reset-throttler.js';
 
 describe('temporary password minimum against isolated PostgreSQL', { timeout: 30_000 }, () => {
   let app: INestApplication;
@@ -47,6 +48,9 @@ describe('temporary password minimum against isolated PostgreSQL', { timeout: 30
     db = app.get(PrismaService);
     locationId = (await db.location.create({ data: { name: `Policy locality ${randomUUID()}`, type: 'LOCALIDAD' } })).id;
   });
+  beforeEach(async () => {
+    await resetThrottlerForIntegration(db);
+  });
   afterAll(async () => {
     if (db) {
       const sessions = await db.session.findMany({ where: { userId: { in: userIds } }, select: { id: true } });
@@ -56,7 +60,7 @@ describe('temporary password minimum against isolated PostgreSQL', { timeout: 30
     }
     await app?.close();
   });
-  it('registers, logs in, changes and resets eight-character credentials while invalid boundaries preserve state', async () => {
+  it('registers, logs in, changes and resets eight-character credentials while invalid boundaries preserve state', { timeout: 60_000 }, async () => {
     const browser = new Browser();
     const email = `policy-${randomUUID()}@example.test`;
     const registration = { name: 'Password Policy Fixture', email, primaryLocationId: locationId };

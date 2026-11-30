@@ -9,7 +9,7 @@ describe('legacy football migration on isolated PostgreSQL schema', () => {
   // Seven Prisma migration processes and two seed runs need startup time on Windows.
   it(
     'maps FIVE/SIX/SEVEN without changing Match data or participation constraints',
-    { timeout: 180_000 },
+    { timeout: 240_000 },
     async () => {
       const url = isolatedDatabaseUrl(process.env.DATABASE_URL);
       const schema = `mvp01_${randomUUID().replaceAll('-', '')}`;
@@ -31,7 +31,7 @@ describe('legacy football migration on isolated PostgreSQL schema', () => {
             '--file',
             resolve('prisma/migrations', name, 'migration.sql'),
           ],
-          { stdio: 'pipe', timeout: 30_000 },
+          { stdio: 'pipe', timeout: 60_000 },
         );
       }
       // Identifiers originate only from randomUUID, never from untrusted input.

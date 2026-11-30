@@ -638,7 +638,9 @@ Consultar `SECURITY.md`.
 
 ### Frontend y backend
 
-Azure es el destino acordado. Los servicios concretos y el mecanismo de CD se definen después de completar CI.
+Azure es el destino acordado. La API tiene una adaptación a Azure Functions Node.js v4 sobre Node 22, conservando el arranque tradicional para Docker y Render. Incluye fábrica Nest reutilizable, trigger HTTP, timer de lista de espera y throttler compartido en PostgreSQL. El empaquetado Linux conserva Prisma y Argon2 nativos.
+
+Existe una Function App Azure de validación aislada de producción, con infraestructura Terraform y una rama Neon separada. La validación manual cubrió salud, deportes y recepción de emails de Brevo; las pruebas remotas controladas cubrieron seguridad de sesión, rate limiting, reservas concurrentes y waitlist. Esto no constituye traslado ni validación del frontend productivo: Vercel sigue usando la API productiva de Render con Neon. DEPLOY-01 continúa pendiente de validación del frontend Vercel contra Azure y de la aprobación y ejecución posterior del traslado productivo. Consultar [la adaptación a Functions](../../apps/api/AZURE_FUNCTIONS.md) y [el runbook Terraform](../../infra/azure/terraform/README.md) antes de operar el entorno. Las migraciones del throttler también son necesarias en el runtime tradicional.
 
 ### Database
 

@@ -67,6 +67,16 @@ describe('environment configuration', () => {
     ).toEqual(['https://app.falta-gente.test', 'http://localhost:3000']);
   });
 
+  it('allows PORT to be absent only for the Functions runtime', () => {
+    expect(() => validateEnvironment({ ...runtime, PORT: undefined })).toThrow('PORT');
+    const validated = validateEnvironment({
+      ...runtime,
+      PORT: undefined,
+      FALTA_GENTE_RUNTIME: 'azure-functions',
+    });
+    expect(validated.PORT).toBeUndefined();
+  });
+
   it.each([
     [{ PORT: '3000', CORS_ORIGINS: 'http://localhost:3000' }, 'NODE_ENV'],
     [

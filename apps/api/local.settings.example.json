@@ -1,0 +1,19 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "node",
+    "FUNCTIONS_EXTENSION_VERSION": "~4",
+    "FUNCTIONS_NODE_BLOCK_ON_ENTRY_POINT_ERROR": "true",
+    "FUNCTIONS_REQUEST_BODY_SIZE_LIMIT": "102400",
+    "NODE_ENV": "development",
+    "FALTA_GENTE_RUNTIME": "azure-functions",
+    "CORS_ORIGINS": "http://localhost:3000",
+    "FRONTEND_URL": "http://localhost:3000",
+    "DATABASE_URL": "postgresql://local:local@127.0.0.1:5432/falta_gente_local?schema=public",
+    "JWT_SECRET": "replace-with-a-local-random-secret",
+    "CSRF_SECRET": "replace-with-a-different-local-random-secret",
+    "BREVO_API_KEY": "replace-with-a-local-placeholder",
+    "EMAIL_FROM": "local@example.invalid"
+  }
+}

@@ -1,6 +1,6 @@
 export type Environment = {
   NODE_ENV: 'development' | 'production';
-  PORT: number;
+  PORT?: number;
   CORS_ORIGINS: string;
   DATABASE_URL: string;
   JWT_SECRET: string;
@@ -8,6 +8,10 @@ export type Environment = {
   FRONTEND_URL: string;
   BREVO_API_KEY?: string;
   EMAIL_FROM?: string;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY?: string;
+  VAPID_SUBJECT?: string;
+  NOTIFICATION_PROCESS_TOKEN?: string;
 };
 
 const allowedEnvironments = new Set<Environment['NODE_ENV']>([
@@ -65,8 +69,11 @@ export function validateEnvironment(
 
   const rawPort = rawConfig.PORT;
   const port = typeof rawPort === 'string' ? Number(rawPort) : rawPort;
-  if (!Number.isInteger(port) || Number(port) < 1 || Number(port) > 65_535) {
-    throw new Error('PORT debe ser un número entero entre 1 y 65535.');
+  if (rawPort !== undefined && (!Number.isInteger(port) || Number(port) < 1 || Number(port) > 65_535)) {
+    throw new Error('PORT inválido.');
+  }
+  if (rawPort === undefined && rawConfig.FALTA_GENTE_RUNTIME !== 'azure-functions') {
+    throw new Error('PORT es obligatorio para el servidor HTTP tradicional.');
   }
 
   const corsOrigins = rawConfig.CORS_ORIGINS;
@@ -101,7 +108,7 @@ export function validateEnvironment(
   return {
     ...rawConfig,
     NODE_ENV: nodeEnvironment as Environment['NODE_ENV'],
-    PORT: Number(port),
+    ...(port === undefined ? {} : { PORT: Number(port) }),
     CORS_ORIGINS: corsOrigins,
     DATABASE_URL: rawConfig.DATABASE_URL as string,
     JWT_SECRET: rawConfig.JWT_SECRET as string,
