@@ -1,6 +1,23 @@
 import { expect, type Page } from '@playwright/test';
 
+/** Waits for the mobile discovery filters to mount and opens them if needed. */
+export async function openDiscoveryAdvancedFilters(page: Page) {
+  // The toggle is hidden on desktop; the advanced fields are already visible there.
+  const mobile = await page.evaluate(() => window.matchMedia('(max-width: 600px)').matches);
+  if (!mobile) return;
+
+  const toggle = page.locator('button[aria-controls="discovery-more-filters"]');
+  // isVisible() alone does not retry: right after navigation React may not have rendered the toggle yet.
+  await expect(toggle).toBeVisible();
+  if (await toggle.getAttribute('aria-expanded') !== 'true') {
+    await toggle.click();
+  }
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.locator('#discovery-more-filters')).toBeVisible();
+}
+
 export async function chooseLocation(page: Page, label: string, location: string) {
+  if (label === 'Localidad seleccionada') await openDiscoveryAdvancedFilters(page);
   await page.getByRole('combobox', { name: label, exact: true }).click();
   const search = page.getByPlaceholder('Buscar localidad…');
   await search.fill(location);
@@ -26,6 +43,7 @@ export async function logout(page: Page) {
 
 export async function expectHomeLocation(page: Page, location: string) {
   await expect(page.getByRole('heading', { name: 'Partidos disponibles', exact: true })).toBeVisible();
+  await openDiscoveryAdvancedFilters(page);
   await expect(page.getByRole('combobox', { name: 'Localidad seleccionada', exact: true })).toContainText(location);
   await expect(page.getByRole('button', { name: 'Todas las localidades', exact: true })).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(() => new URL(page.url()).searchParams.has('location')).toBe(true);
@@ -33,6 +51,7 @@ export async function expectHomeLocation(page: Page, location: string) {
 
 export async function expectHomeDiscovery(page: Page) {
   await expect(page.getByRole('heading', { name: 'Partidos disponibles', exact: true })).toBeVisible();
+  await openDiscoveryAdvancedFilters(page);
   await expect(page.getByRole('button', { name: 'Todas las localidades', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(() => new URL(page.url()).searchParams.has('location')).toBe(false);
 }
