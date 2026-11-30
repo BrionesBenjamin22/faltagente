@@ -9,6 +9,7 @@ import { configureApplication } from '../src/configure-app.js';
 import { PrismaService } from '../src/prisma/prisma.module.js';
 import { EmailService } from '../src/auth/email.service.js';
 import { isolatedDatabaseUrl } from './isolated-database.js';
+import { resetThrottlerForIntegration } from './reset-throttler.js';
 
 describe('refresh replay during a committed concurrent rotation', { timeout: 30_000 }, () => {
   let app: INestApplication;
@@ -53,6 +54,10 @@ describe('refresh replay during a committed concurrent rotation', { timeout: 30_
     configureApplication(app);
     await app.init();
     db = app.get(PrismaService);
+  });
+
+  beforeEach(async () => {
+    await resetThrottlerForIntegration(db);
   });
 
   afterAll(async () => {

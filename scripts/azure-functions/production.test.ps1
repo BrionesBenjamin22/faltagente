@@ -1,0 +1,126 @@
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'deployment-common.ps1')
+function Assert-Throws([scriptblock]$Action, [string]$Label) {
+  try { & $Action | Out-Null } catch { return }
+  throw "Expected rejection: $Label"
+}
+$subscription = '11111111-1111-1111-1111-111111111111'
+Assert-ProductionTarget $subscription 'falta-gente-val-88b74fe6' 'fg-val-kv-88b74fe6'
+Assert-Throws { Assert-ProductionTarget $subscription 'falta-gente-val-abcd1234' 'fg-val-kv-abcd1234' } 'unapproved production resources'
+Assert-Throws { Assert-ProductionTarget 'invalid' 'falta-gente-val-88b74fe6' 'fg-val-kv-88b74fe6' } 'implicit subscription'
+$metadata = [PSCustomObject]@{ environment = 'production'; 'neon-branch' = 'br-production'; 'neon-endpoint' = 'ep-production'; 'neon-database' = 'neondb' }
+Assert-DatabaseTargetMetadata $metadata 'production' 'br-production' 'ep-production' 'neondb'
+Assert-Throws { Assert-DatabaseTargetMetadata $metadata 'production' 'br-isolated' 'ep-production' 'neondb' } 'mismatched branch'
+Assert-Throws { Assert-DatabaseTargetMetadata $metadata 'production' 'br-production' 'ep-isolated' 'neondb' } 'mismatched endpoint'
+Assert-Throws { Assert-DatabaseTargetMetadata $metadata 'production' 'br-production' 'ep-production' 'other' } 'mismatched database'
+Assert-Throws { Assert-DatabaseTargetMetadata $metadata 'validation' 'br-production' 'ep-production' 'neondb' } 'wrong environment'
+Assert-Throws { Assert-DatabaseTargetMetadata ([PSCustomObject]@{ environment = 'production' }) 'production' 'br-production' 'ep-production' 'neondb' } 'missing metadata'
+Assert-NonDestructiveTerraformPlan ([PSCustomObject]@{ resource_changes = @([PSCustomObject]@{ change = [PSCustomObject]@{ actions = @('update') } }) })
+foreach ($actions in @(@('delete'), @('delete', 'create'), @('create', 'delete'))) {
+  Assert-Throws { Assert-NonDestructiveTerraformPlan ([PSCustomObject]@{ resource_changes = @([PSCustomObject]@{ change = [PSCustomObject]@{ actions = $actions } }) }) } 'destructive Terraform plan'
+}
+$script:releaseCommit = 'a' * 40
+$script:otherCommit = $script:releaseCommit
+$script:pending = $null
+function git {
+  $global:LASTEXITCODE = 0
+  if ($args -contains 'status') { return $script:pending }
+  if ($args -contains 'refs/remotes/origin/main') { return $script:otherCommit }
+  return $script:releaseCommit
+}
+try {
+  Assert-MainRelease '.' $script:releaseCommit
+  $script:otherCommit = 'b' * 40
+  Assert-Throws { Assert-MainRelease '.' $script:releaseCommit } 'main reference differs'
+  $script:otherCommit = $script:releaseCommit
+  $script:pending = ' M apps/api/src/main.ts'
+  Assert-Throws { Assert-MainRelease '.' $script:releaseCommit } 'dirty release'
+  Assert-Throws { Assert-MainRelease '.' 'abc123' } 'abbreviated commit'
+} finally { Remove-Item Function:git }
+function az { $global:LASTEXITCODE = 0; '{"environment":"production"}' }
+try { Assert-Throws { Assert-ValidationRuntimeMetadata $subscription 'falta-gente-val-88b74fe6' } 'validation publication into promoted production app' }
+finally { Remove-Item Function:az }
+
+$sandbox = Join-Path ([IO.Path]::GetTempPath()) ('falta-gente-production-test-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $sandbox | Out-Null
+try {
+  $evidencePath = Join-Path $sandbox 'neon.json'
+  $now = [DateTimeOffset]::Parse('2026-11-30T12:00:00Z')
+  $evidence = @{ source = 'NeonAPI'; projectId = 'project-example'; branchId = 'br-production'; endpointId = 'ep-production'; databaseName = 'neondb'; hostname = 'ep-production-pooler.us-east-2.aws.neon.tech'; checkedAt = '2026-11-30T11:00:00Z' }
+  function Save-Evidence { [IO.File]::WriteAllText($evidencePath, ($evidence | ConvertTo-Json)) }
+  Save-Evidence
+  $null = Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now
+  Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-floral-brook-b6s0r9fg' 'ep-production' 'neondb' 'project-example' $now } 'known validation branch cannot become production'
+  Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-raspy-dew-b664weuy' 'neondb' 'project-example' $now } 'known validation endpoint cannot become production'
+  Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-other' $now } 'provider evidence project mismatch'
+  $evidence.endpointId = 'ep-isolated'; Save-Evidence
+  Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'provider evidence endpoint mismatch'
+  $evidence.endpointId = 'ep-production'; $evidence.checkedAt = '2026-11-28T11:00:00Z'; Save-Evidence
+  Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'stale provider evidence'
+  $evidence.checkedAt = '2026-11-30T12:03:00Z'; Save-Evidence
+  Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'future provider evidence'
+  $evidence.checkedAt = '2026-11-30T11:00:00Z'; $evidence.source = 'KeyVaultTags'; Save-Evidence
+  Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'self-written tags are not provider evidence'
+
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  Add-Type -AssemblyName System.IO.Compression
+  $package = Join-Path $sandbox 'package.zip'
+  $zip = [IO.Compression.ZipFile]::Open($package, [IO.Compression.ZipArchiveMode]::Create)
+  foreach ($entry in @('host.json', 'package.json', 'apps/api/dist/functions/index.js', 'node_modules/libquery_engine-debian-openssl-3.0.x.so.node')) { $null = $zip.CreateEntry($entry) }
+  $zip.Dispose()
+  Assert-Throws { Assert-ProductionPackage $package $script:releaseCommit } 'ZIP without release provenance'
+  $manifest = @{ commit = $script:releaseCommit; sha256 = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant() }
+  [IO.File]::WriteAllText($package + '.release.json', ($manifest | ConvertTo-Json))
+  Assert-ProductionPackage $package $script:releaseCommit
+  Assert-Throws { Assert-ProductionPackage $package ('b' * 40) } 'release provenance commit mismatch'
+  $manifest.sha256 = '0' * 64
+  [IO.File]::WriteAllText($package + '.release.json', ($manifest | ConvertTo-Json))
+  Assert-Throws { Assert-ProductionPackage $package $script:releaseCommit } 'modified package'
+
+  $originalAzureInvoker = (Get-Item Function:Invoke-AzureJson).ScriptBlock
+  $script:legacyDeleted = $false
+  $script:deploymentUri = $null
+  $script:failHttp = $false
+  function Invoke-AzureJson {
+    param([string[]]$Arguments)
+    if ($Arguments -contains '[].name') { return @('AzureWebJobsStorage', 'AzureWebJobsStorage__credential') }
+    if ($Arguments -contains 'delete') { $script:legacyDeleted = $true; return }
+    if ($Arguments -contains 'upload') {
+      if ($Arguments -notcontains '--auth-mode' -or $Arguments -notcontains 'login') { throw 'Package upload must use Entra authentication.' }
+    }
+    if ($Arguments -contains 'generate-sas') {
+      $permissionIndex = [Array]::IndexOf($Arguments, '--permissions')
+      if ($permissionIndex -lt 0 -or $Arguments[$permissionIndex + 1] -cne 'r' -or $Arguments -notcontains '--https-only' -or $Arguments -notcontains '--as-user' -or $Arguments -notcontains 'login') { throw 'Package SAS must be read-only, HTTPS-only and user delegated.' }
+      return 'offline-sensitive-sas'
+    }
+    if ($Arguments -contains 'get-access-token') { return [PSCustomObject]@{ accessToken = 'offline-sensitive-token' } }
+    return $null
+  }
+  function Invoke-WebRequest {
+    param($Method, $Uri, $Headers, $ContentType, $Body, [switch]$UseBasicParsing)
+    if ($script:failHttp) { throw 'offline-sensitive-provider-body' }
+    $script:deploymentUri = $Uri
+    if ($Headers.Authorization -cne 'Bearer offline-sensitive-token') { throw 'Missing in-memory ARM authorization.' }
+    $payload = $Body | ConvertFrom-Json
+    if ($payload.properties.type -cne 'zip' -or $payload.properties.packageUri -notlike 'https://faltagenteval88b74fe6.blob.core.windows.net/packages/release-*.zip?offline-sensitive-sas') { throw 'Unexpected private package destination.' }
+    return [PSCustomObject]@{ StatusCode = 202 }
+  }
+  try {
+    $appId = '/subscriptions/' + $subscription + '/resourceGroups/rg-desarrollo-cloud/providers/Microsoft.Web/sites/falta-gente-val-88b74fe6'
+    $output = Publish-ArmFunctionPackage $subscription 'falta-gente-val-88b74fe6' $appId $package
+    if (-not $script:legacyDeleted -or $script:deploymentUri -cne "https://management.azure.com${appId}/extensions/onedeploy?api-version=2023-12-01" -or $output -like '*sensitive*') { throw 'ARM publication did not preserve managed identity or redaction.' }
+    $script:failHttp = $true
+    $rejected = $false
+    try { Publish-ArmFunctionPackage $subscription 'falta-gente-val-88b74fe6' $appId $package | Out-Null }
+    catch { $rejected = $true; if ($_.Exception.Message -like '*sensitive*') { throw 'ARM error leaked credentials or response content.' } }
+    if (-not $rejected) { throw 'Expected ARM publication failure.' }
+  } finally {
+    Set-Item Function:Invoke-AzureJson $originalAzureInvoker
+    Remove-Item Function:Invoke-WebRequest
+  }
+  Write-Output 'Production guards passed: approved resources, main commit, clean tree, package provenance, provider evidence, target metadata, isolation and nondestructive plan.'
+} finally {
+  $resolved = [IO.Path]::GetFullPath($sandbox)
+  if (-not $resolved.StartsWith([IO.Path]::GetTempPath(), [StringComparison]::OrdinalIgnoreCase) -or -not ([IO.Path]::GetFileName($resolved)).StartsWith('falta-gente-production-test-')) { throw 'Unexpected cleanup path.' }
+  Remove-Item -LiteralPath $resolved -Recurse -Force
+}

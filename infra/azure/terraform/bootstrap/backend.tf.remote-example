@@ -1,0 +1,11 @@
+# Copy to backend.tf only after creating state storage with local state.
+# Run init -migrate-state with backend configuration containing the storage name.
+terraform {
+  backend "azurerm" {
+    resource_group_name  = "rg-desarrollo-cloud"
+    container_name       = "tfstate"
+    key                  = "bootstrap.tfstate"
+    use_azuread_auth     = true
+    use_cli              = true
+  }
+}

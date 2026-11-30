@@ -71,6 +71,15 @@ export const test = base.extend<{ mailbox: Mail[] }>({
       NODE_ENV: 'development', PORT: String(apiPort), CORS_ORIGINS: webOrigin, FRONTEND_URL: webOrigin,
       JWT_SECRET: 'test-only-jwt-secret-longer-than-32-characters', CSRF_SECRET: 'test-only-csrf-secret-longer-than-32-characters',
     });
+    const db = prismaFixture();
+    try {
+      // Throttling is persisted in PostgreSQL, so a fresh Nest app alone does
+      // not isolate rate limits between browser tests.
+      await db.throttleHit.deleteMany();
+      await db.throttleBucket.deleteMany();
+    } finally {
+      await db.$disconnect();
+    }
     const { Test } = requireApi('@nestjs/testing');
     // Load the built NestJS application so decorator metadata matches production.
     const { AppModule } = requireApi('./dist/app.module.js');

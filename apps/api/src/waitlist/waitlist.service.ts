@@ -100,6 +100,7 @@ export class WaitlistService implements OnModuleInit, OnModuleDestroy {
   private timer?: ReturnType<typeof setInterval>;
   private running = false;
   onModuleInit() {
+    if (process.env.FALTA_GENTE_RUNTIME === 'azure-functions') return;
     this.timer = setInterval(() => {
       void this.expireDue().catch(() =>
         this.logger.error('No se pudieron procesar las ofertas vencidas.'),

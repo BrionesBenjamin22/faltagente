@@ -58,7 +58,20 @@ async function stopServers() {
       await new Promise((done, reject) => {
         const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
         killer.once('error', reject);
-        killer.once('exit', code => code === 0 || child.exitCode !== null ? done() : reject(new Error(`Unable to stop test process tree ${child.pid}; taskkill exited ${code}.`)));
+        killer.once('exit', code => {
+          if (code === 0 || child.exitCode !== null || child.signalCode !== null) {
+            done();
+            return;
+          }
+
+          try {
+            process.kill(child.pid, 0);
+            reject(new Error(`Unable to stop test process tree ${child.pid}; taskkill exited ${code}.`));
+          } catch (error) {
+            if (error.code === 'ESRCH') done();
+            else reject(error);
+          }
+        });
       });
     } else {
       const exited = new Promise(done => child.once('exit', done));

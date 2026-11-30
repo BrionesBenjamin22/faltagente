@@ -420,3 +420,23 @@ model ReservationCancellation {
 
   @@index([reservationId, occurredAt, id])
 }
+
+model ThrottleBucket {
+  key String @db.VarChar(512)
+  throttlerName String @db.VarChar(128)
+  blockedUntil DateTime? @db.Timestamptz(3)
+  hits ThrottleHit[]
+
+  @@id([key, throttlerName])
+}
+
+model ThrottleHit {
+  id BigInt @id @default(autoincrement())
+  key String @db.VarChar(512)
+  throttlerName String @db.VarChar(128)
+  expiresAt DateTime @db.Timestamptz(3)
+  bucket ThrottleBucket @relation(fields: [key, throttlerName], references: [key, throttlerName], onDelete: Cascade)
+
+  @@index([key, throttlerName, expiresAt])
+  @@index([expiresAt])
+}

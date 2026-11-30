@@ -21,6 +21,12 @@ importers:
 
   apps/api:
     dependencies:
+      '@azure/functions':
+        specifier: 4.17.1
+        version: 4.17.1
+      '@h4ad/serverless-adapter':
+        specifier: 4.4.1
+        version: 4.4.1(@azure/functions@4.17.1)(@types/body-parser@1.19.6)(@types/cors@2.8.19)(@types/express@5.0.6)(body-parser@2.3.0)(cors@2.8.6)(express@5.2.1)(http-errors@2.0.1)(reflect-metadata@0.2.2)
       '@nestjs/common':
         specifier: ^11.2.3
         version: 11.2.3(class-transformer@0.5.1)(class-validator@0.15.1)(reflect-metadata@0.2.2)(rxjs@7.8.2)
@@ -251,6 +257,14 @@ packages:
   '@asamuzakjp/dom-selector@9.2.4':
     resolution: {integrity: sha512-YnVzxDxLaqL0t7Q4wfcgHZjg55Wm6y5EaO7Bhu3q9J7wq/8iw3PhsnWiOQhYekx4VexnbkgWpTT6n+QIV7kczw==}
     engines: {node: ^22.22.2 || ^24.15.0 || >=26.0.0}
+
+  '@azure/functions-extensions-base@0.3.0':
+    resolution: {integrity: sha512-Cux0hLu5ZXlC/Kb+yvJVhRLIdkfFwui2HeT5oGZL00r/GCUUkhGTzRfZUjRN4Bq729mPv3okPucz2z7SMQLStA==}
+    engines: {node: '>=18.0'}
+
+  '@azure/functions@4.17.1':
+    resolution: {integrity: sha512-uvfAoU/j89p1IJ4pi1r4DJysznmbdLV/KZgx26TxF3z06Cnu2NiiNZLHL83Km9oHy+sSuaSUKuEsdj32tL3C6A==}
+    engines: {node: '>=20.0'}
 
   '@babel/code-frame@7.29.7':
     resolution: {integrity: sha512-Aup7aUOfpbAUg2ROOJN6Iw5f9DMBlzu0mIkm/malLQFN/YQgO48wCj0Kxa3sEHJvPVFg7siR+qRInwXd2qhQKw==}
@@ -612,6 +626,71 @@ packages:
 
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
+
+  '@h4ad/serverless-adapter@4.4.1':
+    resolution: {integrity: sha512-X9LqkSCmji1KHMlFfuy4K2rCEUajOzWRSvfNkE9/kg9RThmV8RxktFRzClfJGft68E9kk1AvDSe6Av30F5jBdQ==}
+    engines: {node: '>=18.0.0'}
+    peerDependencies:
+      '@apollo/server': '>= 4.0.0'
+      '@azure/functions': '>= 2.0.0'
+      '@deepkit/http': '>= 1.0.1-alpha.94'
+      '@google-cloud/functions-framework': '>= 3.0.0'
+      '@hapi/hapi': '>= 21.0.0'
+      '@trpc/server': '>= 10.0.0'
+      '@types/aws-lambda': '>= 8.10.92'
+      '@types/body-parser': '>= 1.19.2'
+      '@types/cors': '>= 2.8.12'
+      '@types/express': '>= 4.15.4'
+      '@types/hapi': '*'
+      '@types/koa': '>= 2.11.2'
+      body-parser: '>= 1.20.0'
+      cors: '>= 2.8.5'
+      express: '>= 4.15.4'
+      fastify: '>= 4.0.0'
+      firebase-admin: '>= 11.0.0'
+      firebase-functions: '>= 4.0.0'
+      http-errors: '>= 2.0.0'
+      koa: '>= 2.5.1'
+      reflect-metadata: '>= 0.1.13'
+    peerDependenciesMeta:
+      '@apollo/server':
+        optional: true
+      '@azure/functions':
+        optional: true
+      '@deepkit/http':
+        optional: true
+      '@google-cloud/functions-framework':
+        optional: true
+      '@hapi/hapi':
+        optional: true
+      '@trpc/server':
+        optional: true
+      '@types/aws-lambda':
+        optional: true
+      '@types/express':
+        optional: true
+      '@types/hapi':
+        optional: true
+      '@types/koa':
+        optional: true
+      body-parser:
+        optional: true
+      cors:
+        optional: true
+      express:
+        optional: true
+      fastify:
+        optional: true
+      firebase-admin:
+        optional: true
+      firebase-functions:
+        optional: true
+      http-errors:
+        optional: true
+      koa:
+        optional: true
+      reflect-metadata:
+        optional: true
 
   '@humanfs/core@0.19.2':
     resolution: {integrity: sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA==}
@@ -1992,6 +2071,9 @@ packages:
 
   '@types/cookiejar@2.1.5':
     resolution: {integrity: sha512-he+DHOWReW0nghN24E1WUqM0efK4kI9oTqDm6XmK8ZPe2djZ90BSNdGnIyCLzCPw7/pogPlGbzI2wHGGmi4O/Q==}
+
+  '@types/cors@2.8.19':
+    resolution: {integrity: sha512-mFNylyeyqN93lfe/9CSxOGREz8cpzAhH+E93xJ4xWQf62V8sQ/24reV2nyzUWM6H6Xji+GGHpkbLe7pVoUEskg==}
 
   '@types/deep-eql@4.0.2':
     resolution: {integrity: sha512-c9h9dVVMigMPc4bwTvC5dxqtqJZwQPePsWjPlpSOnojbor6pGqdk541lfA7AqFQr5pB1BRdq0juY9db81BwyFw==}
@@ -5222,6 +5304,13 @@ snapshots:
       is-potential-custom-element-name: 1.0.1
       lru-cache: 11.5.3
 
+  '@azure/functions-extensions-base@0.3.0': {}
+
+  '@azure/functions@4.17.1':
+    dependencies:
+      '@azure/functions-extensions-base': 0.3.0
+      cookie: 0.7.2
+
   '@babel/code-frame@7.29.7':
     dependencies:
       '@babel/helper-validator-identifier': 7.29.7
@@ -5531,6 +5620,19 @@ snapshots:
       react-dom: 19.2.8(react@19.2.8)
 
   '@floating-ui/utils@0.2.12': {}
+
+  '@h4ad/serverless-adapter@4.4.1(@azure/functions@4.17.1)(@types/body-parser@1.19.6)(@types/cors@2.8.19)(@types/express@5.0.6)(body-parser@2.3.0)(cors@2.8.6)(express@5.2.1)(http-errors@2.0.1)(reflect-metadata@0.2.2)':
+    dependencies:
+      '@types/body-parser': 1.19.6
+      '@types/cors': 2.8.19
+    optionalDependencies:
+      '@azure/functions': 4.17.1
+      '@types/express': 5.0.6
+      body-parser: 2.3.0
+      cors: 2.8.6
+      express: 5.2.1
+      http-errors: 2.0.1
+      reflect-metadata: 0.2.2
 
   '@humanfs/core@0.19.2':
     dependencies:
@@ -6680,6 +6782,10 @@ snapshots:
       '@types/express': 5.0.6
 
   '@types/cookiejar@2.1.5': {}
+
+  '@types/cors@2.8.19':
+    dependencies:
+      '@types/node': 22.20.2
 
   '@types/deep-eql@4.0.2': {}
 
