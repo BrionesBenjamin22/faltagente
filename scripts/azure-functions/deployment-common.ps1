@@ -170,10 +170,16 @@ function Assert-MainRelease {
 
 function Assert-ProductionTarget {
   param([string]$SubscriptionId, [string]$AppName, [string]$VaultName)
-  Assert-ValidationTarget $SubscriptionId $AppName
-  if ($AppName -cne 'falta-gente-val-88b74fe6' -or $VaultName -cne 'fg-val-kv-88b74fe6') {
-    throw 'Production must reuse the explicitly approved Function App and Key Vault.'
+  if ($SubscriptionId -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$') { throw 'An explicit subscription UUID is required.' }
+  if ($AppName -notmatch '^falta-gente-[a-z0-9-]{3,48}$' -or $VaultName -notmatch '^[a-z0-9-]{3,24}$') {
+    throw 'Production Function App and Key Vault names must be explicit valid Azure resource names.'
   }
+}
+
+function Assert-ActiveProductionApp {
+  param($App)
+  Assert-PublishFlexApp $App $true
+  if ($App.enabled -ne $true) { throw 'Production deployment requires the existing Function App to be active.' }
 }
 
 function Assert-NeonTarget {
@@ -252,28 +258,50 @@ function Assert-NonDestructiveTerraformPlan {
 }
 
 function Publish-ArmFunctionPackage {
-  param([string]$SubscriptionId, [string]$AppName, [string]$AppId, [string]$PackagePath)
+  param([string]$SubscriptionId, [string]$AppName, [string]$AppId, [string]$PackagePath,
+    [string]$StorageAccountName, [string]$ResourceGroup = 'rg-desarrollo-cloud', [string]$PackageContainer = 'packages')
   # Caller verifies environment, database metadata and app state before this write.
-  $suffix = $AppName.Substring($AppName.Length - 8)
-  $names = Invoke-AzureJson @('functionapp','config','appsettings','list','--subscription',$SubscriptionId,'-g','rg-desarrollo-cloud','-n',$AppName,'--query','[].name')
-  if (Test-LegacyHostStorageSetting $names) {
-    $null = Invoke-AzureJson @('functionapp','config','appsettings','delete','--subscription',$SubscriptionId,'-g','rg-desarrollo-cloud','-n',$AppName,'--setting-names','AzureWebJobsStorage')
+  if ([string]::IsNullOrWhiteSpace($StorageAccountName)) {
+    $suffix = $AppName.Substring($AppName.Length - 8)
+    $StorageAccountName = 'faltagenteval' + $suffix
   }
-  $storage = 'faltagenteval' + $suffix
+  if ($StorageAccountName -notmatch '^[a-z0-9]{3,24}$' -or $PackageContainer -notmatch '^[a-z0-9-]{3,63}$') {
+    throw 'Production package storage target is invalid.'
+  }
+  $names = Invoke-AzureJson @('functionapp','config','appsettings','list','--subscription',$SubscriptionId,'-g',$ResourceGroup,'-n',$AppName,'--query','[].name')
+  if (Test-LegacyHostStorageSetting $names) {
+    $null = Invoke-AzureJson @('functionapp','config','appsettings','delete','--subscription',$SubscriptionId,'-g',$ResourceGroup,'-n',$AppName,'--setting-names','AzureWebJobsStorage')
+  }
   $blob = 'release-' + [guid]::NewGuid().ToString('N') + '.zip'
-  $null = Invoke-AzureJson @('storage','blob','upload','--subscription',$SubscriptionId,'--account-name',$storage,'--container-name','packages','--name',$blob,'--file',(Resolve-Path -LiteralPath $PackagePath).Path,'--auth-mode','login','--no-progress')
+  $null = Invoke-AzureJson @('storage','blob','upload','--subscription',$SubscriptionId,'--account-name',$StorageAccountName,'--container-name',$PackageContainer,'--name',$blob,'--file',(Resolve-Path -LiteralPath $PackagePath).Path,'--auth-mode','login','--no-progress')
   $expiry = (Get-Date).ToUniversalTime().AddMinutes(30).ToString('yyyy-MM-ddTHH:mmZ')
   $sas = $null; $token = $null; $body = $null
   try {
-    $sas = Invoke-AzureJson @('storage','blob','generate-sas','--subscription',$SubscriptionId,'--account-name',$storage,'--container-name','packages','--name',$blob,'--permissions','r','--expiry',$expiry,'--https-only','--auth-mode','login','--as-user')
+    $sas = Invoke-AzureJson @('storage','blob','generate-sas','--subscription',$SubscriptionId,'--account-name',$StorageAccountName,'--container-name',$PackageContainer,'--name',$blob,'--permissions','r','--expiry',$expiry,'--https-only','--auth-mode','login','--as-user')
     $token = (Invoke-AzureJson @('account','get-access-token','--subscription',$SubscriptionId,'--resource','https://management.azure.com')).accessToken
     if ([string]::IsNullOrWhiteSpace($sas) -or [string]::IsNullOrWhiteSpace($token)) { throw 'Unable to authenticate deployment.' }
-    $body = @{ properties = @{ packageUri = "https://$storage.blob.core.windows.net/packages/${blob}?$sas"; type = 'zip'; restart = $true } } | ConvertTo-Json -Compress
+    $body = @{ properties = @{ packageUri = "https://$StorageAccountName.blob.core.windows.net/$PackageContainer/${blob}?$sas"; type = 'zip'; restart = $true } } | ConvertTo-Json -Compress
     $uri = "https://management.azure.com${AppId}/extensions/onedeploy?api-version=2023-12-01"
     try { $response = Invoke-WebRequest -Method Put -Uri $uri -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body $body -UseBasicParsing }
     catch { throw 'ARM deployment request failed; response suppressed to protect credentials.' }
-    if ($response.StatusCode -notin @(200, 201, 202)) { throw 'ARM deployment was not accepted.' }
-    Write-Output ("ARM deployment accepted (HTTP {0}); verify deployment completion and health." -f $response.StatusCode)
+    if ($response.StatusCode -in @(200, 201)) { return [PSCustomObject]@{ operationId = $blob; packageBlob = $blob; status = 'Succeeded' } }
+    if ($response.StatusCode -ne 202) { throw 'ARM deployment was not accepted.' }
+    $pollUrl = $response.Headers['Azure-AsyncOperation']
+    if (-not $pollUrl) { $pollUrl = $response.Headers['Location'] }
+    if (-not $pollUrl -or $pollUrl -notmatch '^https://management\.azure\.com/') { throw 'ARM did not return a verifiable asynchronous operation URL.' }
+    $deadline = [DateTimeOffset]::UtcNow.AddMinutes(10)
+    do {
+      Start-Sleep -Seconds 10
+      try { $poll = Invoke-WebRequest -Method Get -Uri $pollUrl -Headers @{ Authorization = "Bearer $token" } -UseBasicParsing }
+      catch { throw 'ARM deployment status could not be verified; response suppressed.' }
+      try { $operation = $poll.Content | ConvertFrom-Json }
+      catch { throw 'ARM deployment status was unreadable; response suppressed.' }
+      $state = $operation.status
+      if (-not $state) { $state = $operation.properties.provisioningState }
+      if ($state -in @('Failed', 'Canceled', 'Cancelled')) { throw 'ARM package deployment failed; inspect the operation in Azure.' }
+      if ($state -eq 'Succeeded') { return [PSCustomObject]@{ operationId = $pollUrl; packageBlob = $blob; status = 'Succeeded' } }
+      if ([DateTimeOffset]::UtcNow -ge $deadline) { throw 'ARM package deployment completion timed out.' }
+    } while ($true)
   }
   finally { $sas = $null; $token = $null; $body = $null }
 }

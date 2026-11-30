@@ -6,8 +6,10 @@ function Assert-Throws([scriptblock]$Action, [string]$Label) {
 }
 $subscription = '11111111-1111-1111-1111-111111111111'
 Assert-ProductionTarget $subscription 'falta-gente-val-88b74fe6' 'fg-val-kv-88b74fe6'
-Assert-Throws { Assert-ProductionTarget $subscription 'falta-gente-val-abcd1234' 'fg-val-kv-abcd1234' } 'unapproved production resources'
+Assert-Throws { Assert-ProductionTarget $subscription 'production' 'fg-val-kv-abcd1234' } 'invalid app name'
 Assert-Throws { Assert-ProductionTarget 'invalid' 'falta-gente-val-88b74fe6' 'fg-val-kv-88b74fe6' } 'implicit subscription'
+Assert-ActiveProductionApp ([PSCustomObject]@{ enabled = $true; kind = 'functionapp,linux'; sku = 'FlexConsumption' })
+Assert-Throws { Assert-ActiveProductionApp ([PSCustomObject]@{ enabled = $false; kind = 'functionapp,linux'; sku = 'FlexConsumption' }) } 'production app must be active'
 $metadata = [PSCustomObject]@{ environment = 'production'; 'neon-branch' = 'br-production'; 'neon-endpoint' = 'ep-production'; 'neon-database' = 'neondb' }
 Assert-DatabaseTargetMetadata $metadata 'production' 'br-production' 'ep-production' 'neondb'
 Assert-Throws { Assert-DatabaseTargetMetadata $metadata 'production' 'br-isolated' 'ep-production' 'neondb' } 'mismatched branch'
@@ -99,11 +101,12 @@ try {
   function Invoke-WebRequest {
     param($Method, $Uri, $Headers, $ContentType, $Body, [switch]$UseBasicParsing)
     if ($script:failHttp) { throw 'offline-sensitive-provider-body' }
+    if ($Method -eq 'Get') { return [PSCustomObject]@{ Content = '{"status":"Succeeded"}' } }
     $script:deploymentUri = $Uri
     if ($Headers.Authorization -cne 'Bearer offline-sensitive-token') { throw 'Missing in-memory ARM authorization.' }
     $payload = $Body | ConvertFrom-Json
     if ($payload.properties.type -cne 'zip' -or $payload.properties.packageUri -notlike 'https://faltagenteval88b74fe6.blob.core.windows.net/packages/release-*.zip?offline-sensitive-sas') { throw 'Unexpected private package destination.' }
-    return [PSCustomObject]@{ StatusCode = 202 }
+    return [PSCustomObject]@{ StatusCode = 202; Headers = @{ 'Azure-AsyncOperation' = 'https://management.azure.com/status/offline' } }
   }
   try {
     $appId = '/subscriptions/' + $subscription + '/resourceGroups/rg-desarrollo-cloud/providers/Microsoft.Web/sites/falta-gente-val-88b74fe6'

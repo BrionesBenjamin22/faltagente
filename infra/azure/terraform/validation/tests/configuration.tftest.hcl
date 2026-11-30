@@ -212,6 +212,46 @@ run "production_disabled_preserves_resource_identity" {
   }
 }
 
+run "github_cd_oidc_identity_has_scoped_roles" {
+  command = plan
+  variables {
+    subscription_id                       = "b138db92-852c-441e-b490-7166d40a191a"
+    frontend_origin                       = "https://falta-gente-web.vercel.app"
+    deployment_environment                = "production"
+    github_cd_service_principal_object_id = "00000000-0000-0000-0000-000000000099"
+    github_cd_secret_scope_ids = [
+      "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-desarrollo-cloud/providers/Microsoft.KeyVault/vaults/fg-val-kv-example/secrets/database-url",
+      "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-desarrollo-cloud/providers/Microsoft.KeyVault/vaults/fg-val-kv-example/secrets/migration-check-database-url",
+    ]
+    production_target = {
+      branch_id   = "br-offline-production"
+      endpoint_id = "ep-offline-production"
+      database    = "neondb"
+      verified    = true
+    }
+  }
+  assert {
+    condition = toset([for assignment in azurerm_role_assignment.github_cd : assignment.role_definition_name]) == toset([
+      "Website Contributor", "Storage Blob Data Contributor", "Monitoring Reader", "Key Vault Secrets User"
+    ])
+    error_message = "The OIDC identity must be limited to the active Function App, package storage, monitoring, and the two scoped secret resources."
+  }
+  assert {
+    condition = length(azurerm_role_assignment.github_cd) == 5 && alltrue([
+      for assignment in azurerm_role_assignment.github_cd : assignment.principal_id == "00000000-0000-0000-0000-000000000099"
+    ])
+    error_message = "Every least-privilege CD role assignment must target the dedicated service principal."
+  }
+}
+
+run "reject_github_cd_identity_without_secret_scopes" {
+  command = plan
+  variables {
+    github_cd_service_principal_object_id = "00000000-0000-0000-0000-000000000099"
+  }
+  expect_failures = [terraform_data.github_cd_scope_guard]
+}
+
 run "production_activation_after_render_stop" {
   command = plan
   variables {

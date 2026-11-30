@@ -1,0 +1,435 @@
+name: Deploy production transaction
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+      commit:
+        type: string
+        required: true
+      ci_run_id:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      base_tag:
+        type: string
+        required: false
+        default: ''
+      initial_release:
+        type: boolean
+        required: false
+        default: false
+    secrets:
+      VERCEL_TOKEN:
+        required: true
+
+permissions:
+  actions: read
+  contents: write
+  id-token: write
+
+concurrency:
+  group: falta-gente-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: vars.CD_ENABLED == 'true' && inputs.mode == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: production
+    env:
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_FUNCTION_APP_NAME: ${{ vars.AZURE_FUNCTION_APP_NAME }}
+      AZURE_KEY_VAULT_NAME: ${{ vars.AZURE_KEY_VAULT_NAME }}
+      AZURE_PACKAGE_STORAGE_ACCOUNT: ${{ vars.AZURE_PACKAGE_STORAGE_ACCOUNT }}
+      AZURE_PACKAGE_CONTAINER: ${{ vars.AZURE_PACKAGE_CONTAINER }}
+      AZURE_PRODUCTION_STATE_BLOB: ${{ vars.AZURE_PRODUCTION_STATE_BLOB }}
+      AZURE_MIGRATION_SECRET_NAME: ${{ vars.AZURE_MIGRATION_SECRET_NAME }}
+      NEON_BRANCH_ID: ${{ vars.PRODUCTION_NEON_BRANCH_ID }}
+      NEON_ENDPOINT_ID: ${{ vars.PRODUCTION_NEON_ENDPOINT_ID }}
+      NEON_DATABASE: ${{ vars.PRODUCTION_NEON_DATABASE }}
+      NEON_PROJECT_ID: ${{ vars.PRODUCTION_NEON_PROJECT_ID }}
+      AZURE_PUBLIC_API_ORIGIN: ${{ vars.AZURE_PUBLIC_API_ORIGIN }}
+      AZURE_FUNCTION_HOST_ORIGIN: ${{ vars.AZURE_FUNCTION_HOST_ORIGIN }}
+      APP_PUBLIC_ORIGIN: ${{ vars.APP_PUBLIC_ORIGIN }}
+      PRODUCTION_NEON_EVIDENCE: ${{ vars.PRODUCTION_NEON_EVIDENCE }}
+      APPLICATION_INSIGHTS_NAME: ${{ vars.APPLICATION_INSIGHTS_NAME }}
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+      VERCEL_CLI_VERSION: ${{ vars.VERCEL_CLI_VERSION }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: falta-gente-functions-${{ inputs.commit }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.ci_run_id }}
+          path: artifacts/functions
+      - name: Verify exact CI artifact
+        env:
+          EXPECTED_COMMIT: ${{ inputs.commit }}
+          EXPECTED_RUN_ID: ${{ inputs.ci_run_id }}
+        run: node scripts/release/verify-ci-artifact.mjs artifacts/functions/azure-functions.zip artifacts/functions/manifest.json
+      - name: Recheck candidate is latest main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          CANDIDATE: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          current="$(gh api "repos/$REPOSITORY/commits/main" --jq .sha)"
+          [[ "$current" == "$CANDIDATE" ]] || { echo 'Candidate ceased to be the latest main commit before production changes.' >&2; exit 1; }
+      - name: Fetch and check the exact main refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main
+          [[ "$(git rev-parse origin/main)" == "$CANDIDATE" ]]
+          git checkout -B main "$CANDIDATE"
+      - name: Validate production configuration
+        shell: bash
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: |
+          set -euo pipefail
+          for key in AZURE_CLIENT_ID AZURE_TENANT_ID AZURE_SUBSCRIPTION_ID AZURE_RESOURCE_GROUP AZURE_FUNCTION_APP_NAME AZURE_KEY_VAULT_NAME AZURE_PACKAGE_STORAGE_ACCOUNT AZURE_PACKAGE_CONTAINER AZURE_PRODUCTION_STATE_BLOB AZURE_MIGRATION_SECRET_NAME NEON_BRANCH_ID NEON_ENDPOINT_ID NEON_DATABASE NEON_PROJECT_ID AZURE_PUBLIC_API_ORIGIN AZURE_FUNCTION_HOST_ORIGIN APP_PUBLIC_ORIGIN PRODUCTION_NEON_EVIDENCE APPLICATION_INSIGHTS_NAME VERCEL_ORG_ID VERCEL_PROJECT_ID VERCEL_CLI_VERSION; do
+            [[ -n "${!key:-}" ]] || { echo "Missing required protected production configuration: $key" >&2; exit 1; }
+          done
+          [[ "$VERCEL_CLI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$APP_PUBLIC_ORIGIN" =~ ^https://[a-zA-Z0-9.-]+$ && "$AZURE_PUBLIC_API_ORIGIN" =~ ^https://[a-zA-Z0-9.-]+$ ]]
+      - uses: azure/login@a457da9ea143d694b1b9c7c869ebb6e7d145dfea # v2.2.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Verify Azure, Neon references, private storage, and security policies
+        shell: pwsh
+        env:
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: >-
+          ./scripts/azure-functions/preflight-production.ps1
+          -SubscriptionId $env:AZURE_SUBSCRIPTION_ID
+          -ResourceGroup $env:AZURE_RESOURCE_GROUP
+          -AppName $env:AZURE_FUNCTION_APP_NAME
+          -VaultName $env:AZURE_KEY_VAULT_NAME
+          -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT
+          -PackageContainer $env:AZURE_PACKAGE_CONTAINER
+          -NeonBranchId $env:NEON_BRANCH_ID
+          -NeonEndpointId $env:NEON_ENDPOINT_ID
+          -DatabaseName $env:NEON_DATABASE
+          -MigrationSecretName $env:AZURE_MIGRATION_SECRET_NAME
+      - name: Check migrations with dedicated read-only credential
+        shell: bash
+        env:
+          EXPECTED_NEON_ENDPOINT_ID: ${{ vars.PRODUCTION_NEON_ENDPOINT_ID }}
+          EXPECTED_NEON_DATABASE: ${{ vars.PRODUCTION_NEON_DATABASE }}
+        run: |
+          set -euo pipefail
+          database_url="$(az keyvault secret show --subscription "${{ vars.AZURE_SUBSCRIPTION_ID }}" --vault-name "$AZURE_KEY_VAULT_NAME" --name "$AZURE_MIGRATION_SECRET_NAME" --query value -o tsv)"
+          [[ -n "$database_url" ]] || { echo 'Read-only migration credential is empty.' >&2; exit 1; }
+          echo "::add-mask::$database_url"
+          delim="DATABASE_URL_$(openssl rand -hex 12)"
+          { printf 'DATABASE_URL<<%s\n' "$delim"; printf '%s\n' "$database_url"; printf '%s\n' "$delim"; } >> "$GITHUB_ENV"
+          export DATABASE_URL="$database_url"
+          unset database_url
+          node scripts/release/check-migrations.mjs
+      - name: Verify previous production record and begin guarded operation
+        id: begin_state
+        shell: pwsh
+        env:
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          OPERATION_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          $argsState = @('-Action','read','-StorageAccountName',$env:AZURE_PACKAGE_STORAGE_ACCOUNT,'-ContainerName',$env:AZURE_PACKAGE_CONTAINER,'-BlobName',$env:AZURE_PRODUCTION_STATE_BLOB,'-OperationId',$env:OPERATION_ID,'-AllowMissing')
+          $record = (& ./scripts/azure-functions/production-state.ps1 @argsState | ConvertFrom-Json)
+          if ($record.current -and $record.current.version -notmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw 'Production state version is malformed; reconcile before rollout.' }
+          $begin = @('-Action','begin','-StorageAccountName',$env:AZURE_PACKAGE_STORAGE_ACCOUNT,'-ContainerName',$env:AZURE_PACKAGE_CONTAINER,'-BlobName',$env:AZURE_PRODUCTION_STATE_BLOB,'-OperationId',$env:OPERATION_ID)
+          & ./scripts/azure-functions/production-state.ps1 @begin
+          if ($record.current) {
+            "version=$($record.current.version)" >> $env:GITHUB_OUTPUT
+            "commit=$($record.current.commit)" >> $env:GITHUB_OUTPUT
+            "api_blob=$($record.current.apiPackageBlob)" >> $env:GITHUB_OUTPUT
+            "api_sha256=$($record.current.apiPackageSha256)" >> $env:GITHUB_OUTPUT
+            "azure_id=$($record.current.azureDeploymentId)" >> $env:GITHUB_OUTPUT
+            "vercel_id=$($record.current.vercelDeploymentId)" >> $env:GITHUB_OUTPUT
+            "vercel_url=$($record.current.vercelDeploymentUrl)" >> $env:GITHUB_OUTPUT
+          }
+      - name: Save release package provenance for the production publisher
+        shell: pwsh
+        env:
+          CANDIDATE: ${{ inputs.commit }}
+        run: |
+          $zip = Resolve-Path 'artifacts/functions/azure-functions.zip'
+          $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          $manifest = @{ commit = $env:CANDIDATE; sha256 = $sha }
+          [IO.File]::WriteAllText("$zip.release.json", ($manifest | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+      - name: Prepare nonsecret Neon provider evidence
+        shell: pwsh
+        env:
+          NEON_EVIDENCE: ${{ vars.PRODUCTION_NEON_EVIDENCE }}
+        run: |
+          try { $evidence = $env:NEON_EVIDENCE | ConvertFrom-Json } catch { throw 'The current nonsecret Neon provider evidence is invalid JSON.' }
+          if ($evidence.source -cnotin @('NeonAPI','NeonConsole') -or $evidence.projectId -cne $env:NEON_PROJECT_ID -or $evidence.branchId -cne $env:NEON_BRANCH_ID -or $evidence.endpointId -cne $env:NEON_ENDPOINT_ID -or $evidence.databaseName -cne $env:NEON_DATABASE) { throw 'Neon provider evidence does not match the configured production target.' }
+          [IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'neon-evidence.json'), ($evidence | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+      - name: Install pinned Vercel CLI
+        shell: bash
+        run: npm install --global "vercel@$VERCEL_CLI_VERSION"
+      - name: Stage exact production frontend without public domains
+        id: stage_web
+        shell: bash
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          CANDIDATE: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          cd apps/web
+          vercel link --yes --project "$VERCEL_PROJECT_ID" --scope "$VERCEL_ORG_ID"
+          vercel pull --yes --environment=production
+          vercel build --prod
+          output="$(vercel deploy --prebuilt --prod --skip-domain --yes 2>&1)"
+          url="$(printf '%s\n' "$output" | grep -Eo 'https://[A-Za-z0-9.-]+\.vercel\.app' | tail -n1)"
+          [[ "$url" =~ ^https://[A-Za-z0-9.-]+\.vercel\.app$ ]] || { echo 'Vercel did not return a valid staged Production deployment URL.' >&2; exit 1; }
+          printf 'url=%s\n' "$url" >> "$GITHUB_OUTPUT"
+          vercel inspect "$url" --json > "$RUNNER_TEMP/vercel-staged.json"
+          node -e 'const d=require(process.argv[1]); const sha=d.gitSource?.sha ?? d.meta?.githubCommitSha; if (sha && sha !== process.env.CANDIDATE) process.exit(1); const id=d.id ?? d.uid; if(!id) process.exit(2); require("fs").appendFileSync(process.env.GITHUB_OUTPUT,`id=${id}\n`)' "$RUNNER_TEMP/vercel-staged.json"
+      - name: Publish API package to the existing active Function App
+        id: publish_api
+        shell: pwsh
+        env:
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          CANDIDATE: ${{ inputs.commit }}
+        run: |
+          $evidence = Join-Path $env:RUNNER_TEMP 'azure-deployment.json'
+          ./scripts/azure-functions/publish-production.ps1 -SubscriptionId $env:AZURE_SUBSCRIPTION_ID -Commit $env:CANDIDATE -NeonProjectId $env:NEON_PROJECT_ID -NeonBranchId $env:NEON_BRANCH_ID -NeonEndpointId $env:NEON_ENDPOINT_ID -DatabaseName $env:NEON_DATABASE -TargetEvidenceFile (Join-Path $env:RUNNER_TEMP 'neon-evidence.json') -AppName $env:AZURE_FUNCTION_APP_NAME -VaultName $env:AZURE_KEY_VAULT_NAME -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ResourceGroup $env:AZURE_RESOURCE_GROUP -PackageContainer $env:AZURE_PACKAGE_CONTAINER -DeploymentEvidenceFile $evidence -PackagePath 'artifacts/functions/azure-functions.zip'
+          $result = Get-Content -Raw $evidence | ConvertFrom-Json
+          "azure_id=$($result.azureDeploymentId)" >> $env:GITHUB_OUTPUT
+          "api_blob=$($result.apiPackageBlob)" >> $env:GITHUB_OUTPUT
+          "api_sha256=$($result.packageSha256)" >> $env:GITHUB_OUTPUT
+      - name: Verify direct Azure health, catalog, anonymous session, cookies, CSRF, and Origin
+        shell: bash
+        env:
+          SMOKE_API_ORIGIN: ${{ vars.AZURE_FUNCTION_HOST_ORIGIN }}
+          SMOKE_FRONTEND_ORIGIN: ${{ vars.APP_PUBLIC_ORIGIN }}
+        run: node scripts/release/production-smoke.mjs
+      - name: Promote the already built frontend
+        id: promote_web
+        shell: bash
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          DEPLOYMENT_URL: ${{ steps.stage_web.outputs.url }}
+        run: cd apps/web && vercel promote "$DEPLOYMENT_URL" --yes
+      - name: Verify public API and browser flow
+        shell: bash
+        env:
+          SMOKE_API_ORIGIN: ${{ vars.AZURE_FUNCTION_HOST_ORIGIN }}
+          SMOKE_PUBLIC_API_ORIGIN: ${{ vars.AZURE_PUBLIC_API_ORIGIN }}
+          SMOKE_FRONTEND_ORIGIN: ${{ vars.APP_PUBLIC_ORIGIN }}
+        run: |
+          set -euo pipefail
+          node scripts/release/production-smoke.mjs
+          pnpm exec playwright install --with-deps chromium
+          node scripts/release/production-browser-smoke.mjs
+      - name: Observe production for ten minutes
+        shell: pwsh
+        env:
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+        run: ./scripts/azure-functions/observe-production.ps1 -ApiOrigin $env:AZURE_PUBLIC_API_ORIGIN -FrontendOrigin $env:APP_PUBLIC_ORIGIN -ApplicationInsightsName $env:APPLICATION_INSIGHTS_NAME
+      - name: Mark deployment healthy and release pending
+        id: release_pending
+        shell: pwsh
+        env:
+          OPERATION_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          RELEASE_TAG: ${{ inputs.version }}
+          BASE_RELEASE_TAG: ${{ inputs.base_tag }}
+          CANDIDATE: ${{ inputs.commit }}
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+          VERCEL_ID: ${{ steps.stage_web.outputs.id }}
+          VERCEL_URL: ${{ steps.stage_web.outputs.url }}
+        run: |
+          $evidence = Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'azure-deployment.json') | ConvertFrom-Json
+          ./scripts/azure-functions/production-state.ps1 -Action ready -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID -Version $env:RELEASE_TAG -BaseReleaseTag $env:BASE_RELEASE_TAG -Commit $env:CANDIDATE -CiRunId $env:CI_RUN_ID -ApiPackageBlob $evidence.apiPackageBlob -ApiPackageSha256 $evidence.packageSha256 -AzureDeploymentId $evidence.azureDeploymentId -VercelDeploymentId $env:VERCEL_ID -VercelDeploymentUrl $env:VERCEL_URL
+      - name: Create deployment manifest and categorized release notes
+        id: release_files
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_COMMIT: ${{ inputs.commit }}
+          RELEASE_CI_RUN_ID: ${{ inputs.ci_run_id }}
+          RELEASE_AZURE_DEPLOYMENT_ID: ${{ steps.publish_api.outputs.azure_id }}
+          RELEASE_VERCEL_DEPLOYMENT_ID: ${{ steps.stage_web.outputs.id }}
+          RELEASE_VERCEL_DEPLOYMENT_URL: ${{ steps.stage_web.outputs.url }}
+          RELEASE_AZURE_API_ORIGIN: ${{ vars.AZURE_PUBLIC_API_ORIGIN }}
+          RELEASE_PACKAGE_PATH: artifacts/functions/azure-functions.zip
+          RELEASE_MANIFEST_PATH: artifacts/functions/release-manifest.json
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BASE_TAG: ${{ inputs.base_tag }}
+        run: |
+          set -euo pipefail
+          node scripts/release/write-release-manifest.mjs
+          if [[ -n "$BASE_TAG" ]]; then
+            notes="$(node scripts/release/release-notes.mjs "$BASE_TAG" "${{ inputs.commit }}")"
+          else
+            notes='Versión inicial de producción validada.'
+          fi
+          printf '%s\n' "$notes" > "$RUNNER_TEMP/release-notes.md"
+      - name: Create annotated version tag and immutable release draft
+        id: publish_release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          TAG: ${{ inputs.version }}
+          TARGET_COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          node scripts/release/publish-release.mjs "$TAG" "$TARGET_COMMIT" "$REPOSITORY" "$RUNNER_TEMP/release-notes.md" artifacts/functions/azure-functions.zip artifacts/functions/azure-functions.zip.sha256 artifacts/functions/release-manifest.json
+      - name: Record the healthy production version
+        id: commit_state
+        shell: pwsh
+        env:
+          OPERATION_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          RELEASE_TAG: ${{ inputs.version }}
+          CANDIDATE: ${{ inputs.commit }}
+          VERCEL_ID: ${{ steps.stage_web.outputs.id }}
+          VERCEL_URL: ${{ steps.stage_web.outputs.url }}
+        run: |
+          $evidence = Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'azure-deployment.json') | ConvertFrom-Json
+          ./scripts/azure-functions/production-state.ps1 -Action commit -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID -Version $env:RELEASE_TAG -BaseReleaseTag $env:BASE_RELEASE_TAG -Commit $env:CANDIDATE -CiRunId '${{ inputs.ci_run_id }}' -ApiPackageBlob $evidence.apiPackageBlob -ApiPackageSha256 $evidence.packageSha256 -AzureDeploymentId $evidence.azureDeploymentId -VercelDeploymentId $env:VERCEL_ID -VercelDeploymentUrl $env:VERCEL_URL
+      - name: Coordinated rollback after API or promotion failure
+        if: ${{ failure() && steps.begin_state.outcome == 'success' && steps.publish_release.outcome == 'skipped' && (steps.publish_api.outcome != 'skipped' || steps.promote_web.outcome != 'skipped') && steps.begin_state.outputs.version != '' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          OPERATION_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+          PREVIOUS_VERSION: ${{ steps.begin_state.outputs.version }}
+          PREVIOUS_COMMIT: ${{ steps.begin_state.outputs.commit }}
+          PREVIOUS_VERCEL_URL: ${{ steps.begin_state.outputs.vercel_url }}
+          SMOKE_API_ORIGIN: ${{ vars.AZURE_PUBLIC_API_ORIGIN }}
+          SMOKE_FRONTEND_ORIGIN: ${{ vars.APP_PUBLIC_ORIGIN }}
+        run: |
+          $tag = $env:PREVIOUS_VERSION
+          gh release download $tag --repo '${{ github.repository }}' --pattern azure-functions.zip --pattern release-manifest.json --dir "$env:RUNNER_TEMP/rollback"
+          $release = Get-Content -Raw "$env:RUNNER_TEMP/rollback/release-manifest.json" | ConvertFrom-Json
+          if ($release.commit -cne $env:PREVIOUS_COMMIT) { throw 'Previous release package manifest does not match the production record.' }
+          $zip = "$env:RUNNER_TEMP/rollback/azure-functions.zip"
+          $sha = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sha -cne $release.apiPackage.sha256) { throw 'Previous API package digest does not match the immutable release manifest.' }
+          [IO.File]::WriteAllText("$zip.release.json", (@{ commit=$release.commit; sha256=$sha } | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+          ./scripts/azure-functions/publish-production.ps1 -SubscriptionId $env:AZURE_SUBSCRIPTION_ID -Commit ($tag.TrimStart('v')) -NeonProjectId $env:NEON_PROJECT_ID -NeonBranchId $env:NEON_BRANCH_ID -NeonEndpointId $env:NEON_ENDPOINT_ID -DatabaseName $env:NEON_DATABASE -TargetEvidenceFile (Join-Path $env:RUNNER_TEMP 'neon-evidence.json') -AppName $env:AZURE_FUNCTION_APP_NAME -VaultName $env:AZURE_KEY_VAULT_NAME -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ResourceGroup $env:AZURE_RESOURCE_GROUP -PackageContainer $env:AZURE_PACKAGE_CONTAINER -PackagePath $zip -Rollback
+          node scripts/release/production-smoke.mjs
+          cd apps/web
+          vercel promote $env:PREVIOUS_VERCEL_URL --yes
+          cd ../..
+          $env:SMOKE_API_ORIGIN = $env:AZURE_PUBLIC_API_ORIGIN
+          node scripts/release/production-smoke.mjs
+          ./scripts/azure-functions/production-state.ps1 -Action rollback -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID
+      - name: Clear guarded operation when production was not modified
+        if: ${{ failure() && steps.begin_state.outcome == 'success' && steps.publish_api.outcome == 'skipped' }}
+        shell: pwsh
+        env:
+          OPERATION_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: ./scripts/azure-functions/production-state.ps1 -Action abort -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID
+
+  retry_release:
+    if: vars.CD_ENABLED == 'true' && inputs.mode == 'retry-release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    env:
+      AZURE_FUNCTION_APP_NAME: ${{ vars.AZURE_FUNCTION_APP_NAME }}
+      AZURE_KEY_VAULT_NAME: ${{ vars.AZURE_KEY_VAULT_NAME }}
+      AZURE_PACKAGE_STORAGE_ACCOUNT: ${{ vars.AZURE_PACKAGE_STORAGE_ACCOUNT }}
+      AZURE_PACKAGE_CONTAINER: ${{ vars.AZURE_PACKAGE_CONTAINER }}
+      AZURE_PRODUCTION_STATE_BLOB: ${{ vars.AZURE_PRODUCTION_STATE_BLOB }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: falta-gente-functions-${{ inputs.commit }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.ci_run_id }}
+          path: artifacts/functions
+      - name: Verify original CI artifact
+        env:
+          EXPECTED_COMMIT: ${{ inputs.commit }}
+          EXPECTED_RUN_ID: ${{ inputs.ci_run_id }}
+        run: node scripts/release/verify-ci-artifact.mjs artifacts/functions/azure-functions.zip artifacts/functions/manifest.json
+      - uses: azure/login@a457da9ea143d694b1b9c7c869ebb6e7d145dfea # v2.2.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Read and validate release-pending production state
+        id: state
+        shell: pwsh
+        env:
+          OPERATION_ID: unused
+        run: |
+          $raw = & ./scripts/azure-functions/production-state.ps1 -Action read -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId 'release-retry' -AllowInProgress
+          $record = $raw | ConvertFrom-Json
+          if ($record.operation.status -cne 'release-pending' -or $record.current.commit -cne '${{ inputs.commit }}' -or $record.current.ciRunId -cne '${{ inputs.ci_run_id }}' -or $record.operation.releaseTag -cne $record.current.version) { throw 'No matching healthy release-pending operation exists; no application deployment was started.' }
+          foreach ($name in @('version','baseReleaseTag','commit','ciRunId','azureDeploymentId','vercelDeploymentId','vercelDeploymentUrl')) { "$name=$($record.current.$name)" >> $env:GITHUB_OUTPUT }
+          "apiBlob=$($record.current.apiPackageBlob)" >> $env:GITHUB_OUTPUT
+          "apiSha=$($record.current.apiPackageSha256)" >> $env:GITHUB_OUTPUT
+          "operationId=$($record.operation.id)" >> $env:GITHUB_OUTPUT
+      - name: Recreate deterministic release assets
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.state.outputs.version }}
+          RELEASE_COMMIT: ${{ steps.state.outputs.commit }}
+          RELEASE_CI_RUN_ID: ${{ steps.state.outputs.ciRunId }}
+          RELEASE_AZURE_DEPLOYMENT_ID: ${{ steps.state.outputs.azureDeploymentId }}
+          RELEASE_VERCEL_DEPLOYMENT_ID: ${{ steps.state.outputs.vercelDeploymentId }}
+          RELEASE_VERCEL_DEPLOYMENT_URL: ${{ steps.state.outputs.vercelDeploymentUrl }}
+          RELEASE_AZURE_API_ORIGIN: ${{ vars.AZURE_PUBLIC_API_ORIGIN }}
+          RELEASE_PACKAGE_PATH: artifacts/functions/azure-functions.zip
+          RELEASE_MANIFEST_PATH: artifacts/functions/release-manifest.json
+          BASE_TAG: ${{ steps.state.outputs.baseReleaseTag }}
+        run: |
+          set -euo pipefail
+          sha="$(sha256sum artifacts/functions/azure-functions.zip | cut -d' ' -f1)"
+          [[ "$sha" == '${{ steps.state.outputs.apiSha }}' ]]
+          node scripts/release/write-release-manifest.mjs
+          if [[ -n "$BASE_TAG" ]]; then node scripts/release/release-notes.mjs "$BASE_TAG" "$RELEASE_COMMIT" > "$RUNNER_TEMP/release-notes.md"; else echo 'Versión inicial de producción validada.' > "$RUNNER_TEMP/release-notes.md"; fi
+      - name: Publish or finish the existing immutable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release/publish-release.mjs '${{ steps.state.outputs.version }}' '${{ steps.state.outputs.commit }}' '${{ github.repository }}' "$RUNNER_TEMP/release-notes.md" artifacts/functions/azure-functions.zip artifacts/functions/azure-functions.zip.sha256 artifacts/functions/release-manifest.json
+      - name: Finalize production state after release publication
+        shell: pwsh
+        env:
+          OPERATION_ID: ${{ steps.state.outputs.operationId }}
+          VERSION: ${{ steps.state.outputs.version }}
+          CANDIDATE: ${{ steps.state.outputs.commit }}
+          CI_RUN_ID: ${{ steps.state.outputs.ciRunId }}
+          API_BLOB: ${{ steps.state.outputs.apiBlob }}
+          API_SHA: ${{ steps.state.outputs.apiSha }}
+          AZURE_ID: ${{ steps.state.outputs.azureDeploymentId }}
+          VERCEL_ID: ${{ steps.state.outputs.vercelDeploymentId }}
+          VERCEL_URL: ${{ steps.state.outputs.vercelDeploymentUrl }}
+        run: ./scripts/azure-functions/production-state.ps1 -Action commit -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID -Version $env:VERSION -Commit $env:CANDIDATE -CiRunId $env:CI_RUN_ID -ApiPackageBlob $env:API_BLOB -ApiPackageSha256 $env:API_SHA -AzureDeploymentId $env:AZURE_ID -VercelDeploymentId $env:VERCEL_ID -VercelDeploymentUrl $env:VERCEL_URL
