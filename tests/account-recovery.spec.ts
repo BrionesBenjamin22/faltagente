@@ -187,7 +187,7 @@ test('light, dark and system themes persist without authentication storage and r
   await expect(page.getByRole('radio', { name: 'Sistema', exact: true })).toBeChecked();
   expect(await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } }))).toEqual({ local: { 'hyt-theme-v1': 'system' }, session: {} });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  const motion = await page.locator('.panel').evaluate(element => ({ animation: getComputedStyle(element).animationDuration, transition: getComputedStyle(element).transitionDuration }));
+  const motion = await page.getByRole('radio', { name: 'Oscuro', exact: true }).locator('..').evaluate(element => ({ animation: getComputedStyle(element).animationDuration, transition: getComputedStyle(element).transitionDuration }));
   expect(parseFloat(motion.animation)).toBeLessThanOrEqual(0.001);
   expect(parseFloat(motion.transition)).toBeLessThanOrEqual(0.001);
 });
