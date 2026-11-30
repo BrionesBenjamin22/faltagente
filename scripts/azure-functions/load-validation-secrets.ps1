@@ -24,6 +24,8 @@ if (($directory -eq $repoRoot -or $directory.StartsWith($repoRoot + [IO.Path]::D
 $app = Invoke-AzureJson -Arguments @('functionapp', 'show', '--subscription', $SubscriptionId, '--resource-group', 'rg-desarrollo-cloud', '--name', $AppName)
 $app = ConvertTo-FunctionAppState $app
 Assert-DisabledFlexApp -App $app
+$appTags = Invoke-AzureJson @('functionapp', 'show', '--subscription', $SubscriptionId, '-g', 'rg-desarrollo-cloud', '-n', $AppName, '--query', 'tags')
+if ($null -eq $appTags -or -not $appTags.PSObject.Properties['environment'] -or $appTags.environment -cne 'validation') { throw 'Validation secrets cannot be loaded into a production app.' }
 $vault = Invoke-AzureJson -Arguments @('keyvault', 'show', '--subscription', $SubscriptionId, '--resource-group', 'rg-desarrollo-cloud', '--name', $VaultName)
 if ($vault.tags.environment -ne 'validation' -or $vault.tags.product -ne 'falta-gente') { throw 'The vault must belong to Falta Gente validation.' }
 $required = @('database-url', 'jwt-secret', 'csrf-secret', 'brevo-api-key', 'notification-process-token')
@@ -42,6 +44,6 @@ if ($jwt -eq $csrf) { throw 'JWT and CSRF secrets must be independent.' }
 foreach ($name in $selected) {
   $null = Invoke-AzureJson -Arguments @('keyvault', 'secret', 'set', '--subscription', $SubscriptionId, '--vault-name', $VaultName,
     '--name', $name, '--file', (Resolve-Path -LiteralPath (Join-Path $SecretDirectory $name)).Path, '--encoding', 'utf-8',
-    '--tags', 'environment=validation', "neon-branch=$IsolatedNeonBranchId")
+    '--tags', 'environment=validation', "neon-branch=$IsolatedNeonBranchId", "neon-endpoint=$IsolatedNeonEndpointId", "neon-database=$([Uri]::UnescapeDataString($database.AbsolutePath.TrimStart('/')))")
 }
 Write-Output 'Validation secrets loaded from files; the Function App remains disabled.'

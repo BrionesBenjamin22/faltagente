@@ -10,6 +10,7 @@ if ([string]::IsNullOrWhiteSpace($PackagePath)) {
   $PackagePath = Join-Path $PSScriptRoot '../../artifacts/azure-functions/azure-functions.zip'
 }
 Assert-ValidationTarget -SubscriptionId $SubscriptionId -AppName $AppName
+Assert-ValidationRuntimeMetadata -SubscriptionId $SubscriptionId -AppName $AppName
 Assert-LinuxFunctionPackage -Path $PackagePath
 $app = Invoke-AzureJson -Arguments @('functionapp', 'show', '--subscription', $SubscriptionId, '--resource-group', 'rg-desarrollo-cloud', '--name', $AppName)
 $app = ConvertTo-FunctionAppState $app

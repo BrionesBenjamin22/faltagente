@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { loadFile, validateConnections } from '../neon/run.mjs';
+import { assertValidationRuntime } from './validation-target.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const endpoint = 'ep-raspy-dew-b664weuy.c-2.sa-east-1.aws.neon.tech';
@@ -15,13 +16,15 @@ export function parseArguments(args) {
   const options = {};
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--apply' && !options.apply) options.apply = true;
-    else if (['--url', '--branch-id'].includes(args[i]) && args[i + 1] && !args[i + 1].startsWith('--')) {
+    else if (['--url', '--branch-id', '--subscription-id'].includes(args[i]) && args[i + 1] && !args[i + 1].startsWith('--')) {
       const key = args[i].slice(2);
       check(!options[key], 'Duplicate validation argument.');
       options[key] = args[++i];
-    } else throw new Error('Use --apply --url <isolated-Azure-origin> --branch-id <verified-branch>.');
+    } else throw new Error('Use --apply --url <isolated-Azure-origin> --branch-id <verified-branch> --subscription-id <Azure-subscription-UUID>.');
   }
   check(options.apply, 'Isolated fixture writes require --apply.');
+  check(typeof options['subscription-id'] === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(options['subscription-id']),
+    'An explicit Azure subscription UUID is required.');
   return options;
 }
 
@@ -34,7 +37,9 @@ export function validateTarget(options, values) {
   'Only the approved validation Function App HTTPS origin is supported.');
   const connections = validateConnections(values);
   check(new URL(connections.direct).hostname === endpoint
-    && new URL(connections.pooled).hostname === endpoint.replace('.', '-pooler.'),
+    && new URL(connections.pooled).hostname === endpoint.replace('.', '-pooler.')
+    && new URL(connections.direct).pathname === '/neondb'
+    && (new URL(connections.direct).searchParams.get('schema') || 'public') === 'public',
   'Both database URLs must use the exact verified isolated Neon endpoint.');
   return { baseUrl: url.origin, connections };
 }
@@ -94,6 +99,7 @@ export class Browser {
 export async function main(args = process.argv.slice(2)) {
   const options = parseArguments(args);
   const { baseUrl, connections } = validateTarget(options, loadFile(resolve(root, '.env.azure-validation.local')));
+  await assertValidationRuntime(options['subscription-id']);
   delete process.env.DEBUG;
   delete process.env.PRISMA_LOG_LEVEL;
   const requireApi = createRequire(resolve(root, 'apps/api/package.json'));

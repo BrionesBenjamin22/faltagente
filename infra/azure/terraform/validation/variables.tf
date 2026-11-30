@@ -45,3 +45,38 @@ variable "isolation_verified" {
   default     = false
   description = "Set only after Key Vault references, isolated Neon branch and frontend origin have been checked."
 }
+
+variable "deployment_environment" {
+  type        = string
+  default     = "validation"
+  description = "Operational role of the existing resources; names and state addresses remain unchanged."
+  validation {
+    condition     = contains(["validation", "production"], var.deployment_environment)
+    error_message = "Choose validation or production explicitly."
+  }
+}
+
+variable "production_target" {
+  type = object({
+    branch_id   = string
+    endpoint_id = string
+    database    = string
+    verified    = bool
+  })
+  default     = null
+  description = "Nonsecret Neon identity independently checked against the production project, branch and endpoint before planning. No connection strings."
+  validation {
+    condition = var.production_target == null ? true : (
+      can(regex("^br-[a-z0-9-]+$", var.production_target.branch_id)) &&
+      can(regex("^ep-[a-z0-9-]+$", var.production_target.endpoint_id)) &&
+      can(regex("^[a-zA-Z0-9_-]+$", var.production_target.database))
+    )
+    error_message = "Production target requires a Neon branch ID, endpoint ID and database name."
+  }
+}
+
+variable "render_suspended_verified" {
+  type        = bool
+  default     = false
+  description = "Set only after independently checking that the production Render service is suspended and its scheduler has stopped."
+}

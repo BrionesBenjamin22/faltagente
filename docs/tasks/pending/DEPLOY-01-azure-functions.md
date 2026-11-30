@@ -21,6 +21,8 @@ La adaptación de código está implementada y se verificó localmente con el ho
 
 La etapa aislada de infraestructura y validación Azure está completada; la tarea permanece pendiente del flujo Vercel contra Azure y del traslado productivo aprobado. La validación manual confirmó health, deportes y recepción de correo Brevo. Las pruebas remotas aisladas de seguridad, auth, reservas, waitlist y timer pasaron. Producción continúa con frontend Vercel y API Render/Neon. Los commits de adaptación no representan el cierre del traslado productivo.
 
+La preparación de las guardas productivas también está implementada y documentada: Terraform conserva la identidad de los recursos existentes y exige verificación del destino Neon, aislamiento falso desactivado y detención comprobada de Render antes de habilitar Functions. Los scripts de paquete y publicación exigen `main` integrado y limpio, manifiesto de hash, evidencia Neon reciente, tags de Key Vault concordantes y app detenida; la revisión del plan bloquea borrados y reemplazos. Estas guardas no ejecutan el cutover. No se aplicó Terraform, no se cargaron secretos, no se publicó un paquete y no se cambió `API_INTERNAL_URL`; sigue pendiente validar Vercel contra Azure y autorizar/realizar el traslado productivo.
+
 ## Avance de validación aislada (2026-11-30)
 
 - Recursos Azure: Linux Node 22 Flex Consumption en Brazil South, máximo de dos instancias por grupo de funciones, concurrencia HTTP cuatro y pool Prisma tres. Sin instancias siempre activas.

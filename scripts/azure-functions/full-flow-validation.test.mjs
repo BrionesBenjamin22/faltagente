@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Browser, CookieJar, parseArguments, validateTarget, validateAuthCookies } from './full-flow-validation.mjs';
 
-const options = { apply: true, url: 'https://falta-gente-val-88b74fe6.azurewebsites.net', 'branch-id': 'br-floral-brook-b6s0r9fg' };
+const subscriptionId = '11111111-1111-1111-1111-111111111111';
+const options = { apply: true, url: 'https://falta-gente-val-88b74fe6.azurewebsites.net', 'branch-id': 'br-floral-brook-b6s0r9fg', 'subscription-id': subscriptionId };
 const direct = 'postgresql://fake:fake@ep-raspy-dew-b664weuy.c-2.sa-east-1.aws.neon.tech/neondb?sslmode=require';
 const values = { DATABASE_URL_UNPOOLED: direct, DATABASE_URL: direct.replace('.c-2.', '-pooler.c-2.') };
 
@@ -10,7 +11,8 @@ test('requires explicit write opt-in and rejects ambiguous arguments', () => {
   assert.throws(() => parseArguments(['--url', options.url]), /--apply/);
   assert.throws(() => parseArguments(['--apply', '--url', options.url, '--url', options.url]), /Duplicate/);
   assert.throws(() => parseArguments(['--apply', '--env-file', '.env.production']), /Use/);
-  assert.deepEqual(parseArguments(['--apply', '--url', options.url, '--branch-id', options['branch-id']]), options);
+  assert.throws(() => parseArguments(['--apply', '--url', options.url, '--branch-id', options['branch-id']]), /subscription/);
+  assert.deepEqual(parseArguments(['--apply', '--url', options.url, '--branch-id', options['branch-id'], '--subscription-id', subscriptionId]), options);
 });
 test('accepts only exact isolated branch, database endpoint and Azure application', () => {
   assert.equal(validateTarget(options, values).baseUrl, options.url);
@@ -23,6 +25,10 @@ test('accepts only exact isolated branch, database endpoint and Azure applicatio
   const production = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.replace('ep-raspy-dew-b664weuy', 'ep-production')]));
   assert.throws(() => validateTarget(options, production), /exact verified/);
   assert.throws(() => validateTarget(options, { ...values, DATABASE_URL: direct }), /pooled\/direct/);
+  for (const replacement of ['/otherdb?', '/neondb?schema=private&']) {
+    const changed = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.replace('/neondb?', replacement)]));
+    assert.throws(() => validateTarget(options, changed), /exact verified/);
+  }
 });
 test('cookie jar preserves multiple Set-Cookie fields and clears logout cookies', () => {
   const jar = new CookieJar();

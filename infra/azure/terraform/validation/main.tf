@@ -9,7 +9,7 @@ locals {
   prefix = "falta-gente-val"
   tags = {
     product     = "falta-gente"
-    environment = "validation"
+    environment = var.deployment_environment
     managed_by  = "terraform"
   }
   secret_names = merge({
@@ -171,8 +171,28 @@ resource "azurerm_function_app_flex_consumption" "runtime" {
 
   lifecycle {
     precondition {
-      condition     = !var.application_enabled || var.isolation_verified
-      error_message = "Verify the isolated Neon branch, secret references and frontend origin before enabling Functions."
+      condition     = var.deployment_environment != "validation" || !var.application_enabled || var.isolation_verified
+      error_message = "Verify the isolated Neon branch, secret references and frontend origin before enabling validation Functions."
+    }
+    precondition {
+      condition     = var.deployment_environment != "production" || !var.isolation_verified
+      error_message = "Production must not be declared isolated; clear isolation_verified."
+    }
+    precondition {
+      condition     = var.deployment_environment != "production" || try(var.production_target.verified, false)
+      error_message = "Independently verify the production Neon branch, endpoint and database before planning production changes."
+    }
+    precondition {
+      condition     = var.deployment_environment != "production" || try(var.production_target.branch_id != "br-floral-brook-b6s0r9fg" && var.production_target.endpoint_id != "ep-raspy-dew-b664weuy", false)
+      error_message = "The known isolated Azure validation Neon branch and endpoint cannot be promoted by relabeling them as production."
+    }
+    precondition {
+      condition     = var.deployment_environment != "production" || ("${local.prefix}-${local.suffix}" == "falta-gente-val-88b74fe6" && var.frontend_origin == "https://falta-gente-web.vercel.app")
+      error_message = "Production must reuse the approved Function App and current Vercel origin."
+    }
+    precondition {
+      condition     = var.deployment_environment != "production" || !var.application_enabled || var.render_suspended_verified
+      error_message = "Suspend Render and verify its scheduler has stopped before enabling production Functions."
     }
   }
 }

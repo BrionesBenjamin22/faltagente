@@ -3,13 +3,15 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Browser, validateAuthCookies, validateTarget } from './full-flow-validation.mjs';
+import { Browser, validateAuthCookies, validateTarget, parseArguments } from './full-flow-validation.mjs';
+import { assertValidationRuntime } from './validation-target.mjs';
 import { loadFile } from '../neon/run.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const args = process.argv.slice(2);
-if (args.length !== 1 || args[0] !== '--apply') throw new Error('Explicit --apply is required.');
+const options = parseArguments([...args, '--url', 'https://falta-gente-val-88b74fe6.azurewebsites.net', '--branch-id', 'br-floral-brook-b6s0r9fg']);
 const { baseUrl, connections } = validateTarget({ apply: true, url: 'https://falta-gente-val-88b74fe6.azurewebsites.net', 'branch-id': 'br-floral-brook-b6s0r9fg' }, loadFile(resolve(root, '.env.azure-validation.local')));
+await assertValidationRuntime(options['subscription-id']);
 const requireApi = createRequire(resolve(root, 'apps/api/package.json'));
 const { PrismaClient } = requireApi('@prisma/client');
 const db = new PrismaClient({ datasources: { db: { url: connections.direct } }, log: [] });

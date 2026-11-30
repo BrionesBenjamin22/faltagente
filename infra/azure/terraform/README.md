@@ -75,6 +75,12 @@ El publicador CLI sólo acepta una app detenida. El publicador ARM también exig
 
 No ejecutar las fixtures remotas contra producción. Las pruebas de identidad generan tráfico y consumen el bucket de rate limit; la validación de email envía correos reales y se ejecuta sólo por separado en un buzón de prueba autorizado.
 
+## Preparación del traslado productivo
+
+Los scripts de preparación apuntan a la Function App y Key Vault existentes; no crean recursos ni ejecutan el cambio de tráfico. Terraform admite `deployment_environment=production` únicamente para representar esos recursos existentes. Exige la identidad de destino productivo verificada, rechaza declarar la rama aislada como producción y requiere evidencia explícita de que Render y su scheduler están detenidos antes de habilitar la Function App. Revisar cualquier plan con `scripts/azure-functions/check-production-plan.ps1`; rechaza borrados y reemplazos y no aplica cambios.
+
+La secuencia protegida futura requiere un commit completo de `main` idéntico a `HEAD` y a `origin/main`, árbol limpio y paquete Linux reconstruido con manifiesto SHA-256. La identidad de proyecto, rama, endpoint, host pooler y base Neon debe provenir de evidencia no secreta de Neon obtenida en las últimas 24 horas; los tags de Key Vault deben coincidir. Los secretos existentes se cargan desde archivos locales externos al repositorio o bajo `.runtime/`, la publicación requiere la Function App detenida y usa Entra con Blob privado/OneDeploy. No se generan credenciales ni se habilita la aplicación en este flujo. Ejecutar esos comandos requiere una etapa de traslado autorizada y coordinada. Al preparar esta etapa no se ejecutó Terraform apply, carga de secretos ni publicación; la API productiva sigue en Render y Vercel conserva su configuración actual.
+
 ## Seguridad, costes y límites
 
 - El state y el contenedor de paquetes son privados y usan autorización Entra. El estado tiene versiones y retención; los recursos sensibles incluyen `prevent_destroy` donde aplica.

@@ -121,3 +121,146 @@ run "reject_http_origin" {
   }
   expect_failures = [var.frontend_origin]
 }
+
+run "reject_production_claiming_isolation" {
+  command = plan
+  variables {
+    subscription_id        = "b138db92-852c-441e-b490-7166d40a191a"
+    frontend_origin        = "https://falta-gente-web.vercel.app"
+    deployment_environment = "production"
+    isolation_verified     = true
+    production_target = {
+      branch_id   = "br-offline-production"
+      endpoint_id = "ep-offline-production"
+      database    = "neondb"
+      verified    = true
+    }
+  }
+  expect_failures = [azurerm_function_app_flex_consumption.runtime]
+}
+
+run "reject_production_without_target_verification" {
+  command = plan
+  variables {
+    subscription_id        = "b138db92-852c-441e-b490-7166d40a191a"
+    frontend_origin        = "https://falta-gente-web.vercel.app"
+    deployment_environment = "production"
+  }
+  expect_failures = [azurerm_function_app_flex_consumption.runtime]
+}
+
+run "reject_production_activation_without_render_stop" {
+  command = plan
+  variables {
+    subscription_id        = "b138db92-852c-441e-b490-7166d40a191a"
+    deployment_environment = "production"
+    application_enabled    = true
+    frontend_origin        = "https://falta-gente-web.vercel.app"
+    production_target = {
+      branch_id   = "br-offline-production"
+      endpoint_id = "ep-offline-production"
+      database    = "neondb"
+      verified    = true
+    }
+  }
+  expect_failures = [azurerm_function_app_flex_consumption.runtime]
+}
+
+run "reject_incomplete_production_identity" {
+  command = plan
+  variables {
+    production_target = {
+      branch_id   = "br-offline-production"
+      endpoint_id = ""
+      database    = "neondb"
+      verified    = true
+    }
+  }
+  expect_failures = [var.production_target]
+}
+
+run "reject_unknown_environment" {
+  command = plan
+  variables {
+    deployment_environment = "staging"
+  }
+  expect_failures = [var.deployment_environment]
+}
+
+# The subscription UUID identifies the approved existing app; it is not a credential.
+# All provider calls are mocked; these tests never access production or Neon.
+run "production_disabled_preserves_resource_identity" {
+  command = plan
+  variables {
+    subscription_id        = "b138db92-852c-441e-b490-7166d40a191a"
+    frontend_origin        = "https://falta-gente-web.vercel.app"
+    deployment_environment = "production"
+    production_target = {
+      branch_id   = "br-offline-production"
+      endpoint_id = "ep-offline-production"
+      database    = "neondb"
+      verified    = true
+    }
+  }
+  assert {
+    condition     = !azurerm_function_app_flex_consumption.runtime.enabled && azurerm_function_app_flex_consumption.runtime.name == "falta-gente-val-88b74fe6" && azurerm_key_vault.runtime.name == "fg-val-kv-88b74fe6" && azurerm_storage_account.runtime.name == "faltagenteval88b74fe6"
+    error_message = "Production conversion must preserve existing app, vault and storage identity while disabled."
+  }
+  assert {
+    condition     = azurerm_function_app_flex_consumption.runtime.tags.environment == "production" && azurerm_function_app_flex_consumption.runtime.maximum_instance_count == 2 && azurerm_function_app_flex_consumption.runtime.instance_memory_in_mb == 2048 && azurerm_function_app_flex_consumption.runtime.http_concurrency == 4 && azurerm_function_app_flex_consumption.runtime.app_settings["DATABASE_CONNECTION_LIMIT"] == "3"
+    error_message = "Production must use truthful environment tags without expanding approved resource limits."
+  }
+}
+
+run "production_activation_after_render_stop" {
+  command = plan
+  variables {
+    subscription_id           = "b138db92-852c-441e-b490-7166d40a191a"
+    frontend_origin           = "https://falta-gente-web.vercel.app"
+    deployment_environment    = "production"
+    application_enabled       = true
+    render_suspended_verified = true
+    production_target = {
+      branch_id   = "br-offline-production"
+      endpoint_id = "ep-offline-production"
+      database    = "neondb"
+      verified    = true
+    }
+  }
+  assert {
+    condition     = azurerm_function_app_flex_consumption.runtime.enabled
+    error_message = "Production activation requires its own verified target and stopped Render scheduler, without an isolation claim."
+  }
+}
+
+run "reject_known_isolated_branch_as_production" {
+  command = plan
+  variables {
+    subscription_id        = "b138db92-852c-441e-b490-7166d40a191a"
+    frontend_origin        = "https://falta-gente-web.vercel.app"
+    deployment_environment = "production"
+    production_target = {
+      branch_id   = "br-floral-brook-b6s0r9fg"
+      endpoint_id = "ep-offline-production"
+      database    = "neondb"
+      verified    = true
+    }
+  }
+  expect_failures = [azurerm_function_app_flex_consumption.runtime]
+}
+
+run "reject_known_isolated_endpoint_as_production" {
+  command = plan
+  variables {
+    subscription_id        = "b138db92-852c-441e-b490-7166d40a191a"
+    frontend_origin        = "https://falta-gente-web.vercel.app"
+    deployment_environment = "production"
+    production_target = {
+      branch_id   = "br-offline-production"
+      endpoint_id = "ep-raspy-dew-b664weuy"
+      database    = "neondb"
+      verified    = true
+    }
+  }
+  expect_failures = [azurerm_function_app_flex_consumption.runtime]
+}

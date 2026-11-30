@@ -9,6 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'deployment-common.ps1')
 Assert-ValidationTarget -SubscriptionId $SubscriptionId -AppName $AppName
+Assert-ValidationRuntimeMetadata -SubscriptionId $SubscriptionId -AppName $AppName
 if ($VaultName -ne ('fg-val-kv-' + $AppName.Substring($AppName.Length - 8)) -or
   $IsolatedNeonBranchId -notmatch '^br-[a-z0-9-]+$') { throw 'Specify the matching validation vault and independently verified isolated Neon branch.' }
 $app = Invoke-AzureJson -Arguments @('functionapp', 'show', '--subscription', $SubscriptionId, '--resource-group', 'rg-desarrollo-cloud', '--name', $AppName)
