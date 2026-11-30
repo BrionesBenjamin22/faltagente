@@ -1,32 +1,34 @@
-# Adaptación del backend a Azure Functions
+# Backend Azure Functions
 
-## Alcance
+## Alcance y estado
 
-El backend conserva NestJS, Express, Prisma y sus contratos HTTP. El servidor tradicional continúa disponible para Docker y Render. Esta etapa prepara y verifica el código; no crea recursos de Azure ni cambia el destino productivo de Vercel.
+NestJS, Express y Prisma se ejecutan en Azure Functions Node.js v4. El runtime HTTP mantiene los contratos REST existentes, `/health`, `/api/v1` y OpenAPI. El arranque tradicional sigue disponible para Docker y Render. Esta integración no cambia contratos funcionales ni el destino productivo: el frontend público continúa en Vercel y la API productiva continúa en Render con Neon.
+
+La Function App de validación está activa y aislada de producción, con una rama Neon separada. La validación manual del usuario confirmó `/health`, el catálogo de deportes y la recepción de un correo de prueba de Brevo. Las pruebas controladas confirmaron la entrega de los correos de verificación y recuperación y el consumo de sus tokens contra Azure. Las verificaciones remotas también cubrieron identidad del cliente frente a encabezados falsificados, CORS, Origin, CSRF, cookies seguras, sesiones, concurrencia de reservas, cancelación, waitlist y vencimiento por timer. Los fixtures y credenciales de esas ejecuciones no se documentan aquí.
+
+DEPLOY-01 sigue pendiente: no se trasladó producción ni se validó el frontend Vercel contra la API Azure. No cambiar el proxy, las migraciones de producción ni el scheduler productivo como parte de las pruebas aisladas.
 
 ## Runtime y contratos
 
-- `src/application.ts` reutiliza una promesa de inicialización de Nest por worker y permite reintentar si falla.
-- `src/main.ts` mantiene el servidor tradicional y requiere `PORT`.
-- `src/functions/index.ts` selecciona `FALTA_GENTE_RUNTIME=azure-functions` antes de importar los módulos del runtime Node.js v4.
-- El trigger HTTP conserva `/health`, `/api/v1` y OpenAPI, métodos, query, respuestas y múltiples cookies. El body tiene un límite de 100 KiB.
-- Cookies, CORS, Origin, CSRF, permisos y límites por endpoint conservan sus controles.
-- En producción el adaptador exige una IP válida en `client-ip` y descarta `x-forwarded-for` del cliente. Sin ella devuelve `503 TRUSTED_CLIENT_IP_UNAVAILABLE`. La sustitución efectiva de ese encabezado por Azure y su comportamiento detrás de Vercel deben comprobarse antes del traslado productivo.
-- El Timer Trigger ejecuta `WaitlistService.expireDue()` cada 30 segundos con monitor de ejecuciones. En Functions se desactivan el intervalo y la pasada inicial del servidor tradicional; las transacciones del dominio siguen protegiendo las reservas.
-- Recuperación de contraseña espera el correo y mantiene una respuesta genérica con un piso de 11 segundos, también para cuentas desconocidas o fallos de envío.
-- La integración con `dev` conserva el centro de notificaciones y los avisos push. Su procesamiento sigue disponible en `POST /api/v1/internal/notifications/process`, protegido por `NOTIFICATION_PROCESS_TOKEN`; no se agrega un scheduler push en esta adaptación. Para habilitar los envíos se conserva la configuración `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` y `VAPID_SUBJECT`. El timer de esta etapa procesa únicamente vencimientos de lista de espera.
+- `src/application.ts` inicializa Nest una vez por worker; los fallos de inicialización permiten reintentar.
+- `src/main.ts` conserva el servidor tradicional y requiere `PORT`.
+- `src/functions/index.ts` configura `FALTA_GENTE_RUNTIME=azure-functions` antes de cargar el runtime Node.js v4.
+- HTTP preserva rutas, métodos, query, body, status y encabezados, incluidas múltiples cookies `Set-Cookie`; el body está limitado a 100 KiB.
+- Cookies, CORS restringido, Origin, CSRF, Helmet, permisos y rate limits continúan activos.
+- En Azure, producción exige `client-ip` validado y descarta `x-forwarded-for` suministrado por el cliente. No se debe cambiar esta confianza de proxy sin volver a probar identidad y rate limiting.
+- El Timer Trigger ejecuta vencimientos de waitlist cada 30 segundos. El runtime Functions desactiva el intervalo y la pasada inicial del servidor tradicional.
+- Recuperación de contraseña espera el envío del email y conserva una respuesta genérica.
+- El procesamiento de notificaciones push mantiene su ruta interna protegida. Esta adaptación sólo agenda vencimientos de waitlist.
 
 ## Persistencia y configuración
 
-El throttler utiliza PostgreSQL en ambos runtimes: las migraciones `202611270001_shared_throttling` y `202611270002_atomic_throttling` agregan tablas y una función atómica con bloqueo por bucket. Deben aplicarse antes de desplegar este código, incluso si se conserva Render. Las migraciones y los seeds nunca se ejecutan al arrancar la aplicación.
+Las migraciones compartidas del throttler deben estar aplicadas antes de usar cualquiera de los runtimes. Migraciones y seeds no se ejecutan al iniciar ni durante invocaciones. Prisma se reutiliza por worker; `DATABASE_CONNECTION_LIMIT` acepta entre 1 y 20 conexiones y usa 3 por defecto. Coordinar pool y concurrencia con los límites de instancias. Neon usa conexión pooled en runtime y conexión directa para administración.
 
-Prisma se reutiliza por worker. En Functions, `DATABASE_CONNECTION_LIMIT` permite entre 1 y 20 conexiones, con valor predeterminado 3; `pool_timeout` toma 10 segundos si la URL no lo especifica. La concurrencia y el máximo de instancias deben ajustarse junto con el pool. Neon utiliza conexión pooled para runtime y directa para administración.
+La Function App obtiene configuración sensible mediante referencias a Key Vault y managed identity. La identidad de runtime recibe acceso de lectura a secretos y rol de datos de Storage para host y lease del timer; la identidad de operación tiene permisos acotados para despliegue. No usar perfiles de publicación, claves de cuenta compartidas ni imprimir valores de configuración. `local.settings.json`, `.env.azure-validation.local`, archivos bajo `.runtime/`, estados/planes Terraform y paquetes no son archivos versionables.
 
-`local.settings.example.json` contiene únicamente valores locales de ejemplo. No versionar `local.settings.json`, URLs reales, claves de correo ni secretos JWT o CSRF. Producción requiere la configuración de email existente; no debe utilizar los valores del smoke test.
+## Empaquetado y comprobaciones locales
 
-## Empaquetado y comprobaciones
-
-Desde la raíz del repositorio, con Docker disponible:
+Desde la raíz, con Docker disponible:
 
 ```powershell
 powershell -NoProfile -File scripts/azure-functions/package-path.test.ps1
@@ -34,10 +36,29 @@ powershell -NoProfile -File scripts/azure-functions/package.ps1
 powershell -NoProfile -File scripts/azure-functions/smoke.ps1
 ```
 
-El paquete Linux Node 22 se genera en `artifacts/azure-functions/azure-functions.zip`, preservando los enlaces relativos de pnpm. Incluye Prisma, Argon2 y las migraciones. El build comprueba las dependencias nativas sobre el ZIP extraído. El smoke usa ese contenido con el host oficial de Functions, Azurite y PostgreSQL/PostGIS descartables; aplica migraciones sólo en esa base temporal y exige `/health` exitoso y una ejecución del timer.
+El empaquetador construye para Linux y Node 22 usando el lockfile congelado, dependencias de producción hoisted y binarios nativos de Prisma y Argon2. Retira enlaces de dependencias que Azure no puede resolver y comprueba que no queden enlaces simbólicos. El ZIP se genera bajo `artifacts/` y no se versiona. El smoke ejecuta el host oficial con Azurite y PostgreSQL/PostGIS descartable, aplica migraciones sólo a esa base y comprueba `/health` y el timer.
 
-Además de lint, typecheck, unitarios y build, las suites de integración verifican el adaptador, sesión, CSRF, CORS, concurrencia de reservas y almacenamiento compartido de límites contra PostgreSQL local aislado. Los envíos de correo automatizados se sustituyen por un transporte de prueba.
+Las suites automatizadas de la API sustituyen el transporte de email por memoria. No ejecutar las pruebas controladas de email como parte de `pnpm test`.
 
-## Pendiente de infraestructura y validación remota
+## Scripts de validación Azure
 
-Terraform, recursos, identidades, secretos y despliegue remoto se abordan en una etapa posterior. Deben verificarse arranque en frío, conexión Neon aislada, timer, logs, identidad de cliente y flujos completos desde un preview de Vercel antes de cambiar producción. El traslado requiere coordinar el scheduler de Render y el de Azure para evitar ambos activos sobre la misma base. Render permanece disponible como reversión hasta completar esa validación.
+Los comandos Azure remotos son explícitos y apuntan sólo al entorno aislado. No ejecutar sobre producción.
+
+- `preflight.ps1` comprueba suscripción, grupo, providers ya registrados, región/runtime, permisos y evidencia de cuota opcional. Sin evidencia comprobable indica `ReadyToProvision = false`; no inventa cuotas ni registra providers.
+- `load-validation-secrets.ps1` acepta archivos individuales fuera del repo o dentro de `.runtime/`, exige la rama y endpoint aislados y carga valores en el Key Vault correspondiente. No acepta una URL directa como conexión runtime y no muestra los valores.
+- `publish-validation.ps1` usa el mecanismo CLI con identidad Entra, verifica Flex Linux y autenticación básica de SCM/FTP deshabilitada y sólo publica con la app detenida.
+- `publish-arm-validation.ps1` permite por defecto publicar sólo con la app deshabilitada; requiere `-AllowEnabledIsolated` para publicar en la Function App aislada activa. Usa ZIP en Blob privado, SAS de sólo lectura con vencimiento breve y token ARM en memoria; los errores HTTP se suprimen para evitar filtrar credenciales. Elimina por nombre la conexión heredada `AzureWebJobsStorage` que Azure puede inyectar, conservando la configuración por identidad administrada necesaria para el timer.
+- `live-validation.ps1` comprueba readiness, salud, catálogo y, con `-TestClientIdentity`, ejecuta el probe de encabezados falsificados y límites. Puede consumir el bucket de rate limit; esperar que venza su ventana antes de probar manualmente.
+- `full-flow-validation.mjs --apply --url <azure-validation-origin> --branch-id <isolated-branch-id>` crea fixtures sólo después de validar el origen Azure y las dos conexiones Neon exactas. Usa contraseñas aleatorias, no imprime cookies/tokens/conexiones, preserva fixtures para auditoría y revoca las sesiones al terminar.
+- `email-flow-validation.mjs --apply` es una prueba controlada separada que envía correos reales vía Brevo al buzón autorizado y comprueba registro, verificación, recuperación y revocación. Requiere los archivos locales de secretos; no agregar destinatarios ni hacerla parte de CI.
+- `deployment.test.ps1` y `full-flow-validation.test.mjs` prueban rechazos de destino, aislamiento, manejo de credenciales y sanitización sin llamadas Azure ni emails reales.
+
+No guardar en documentación, argumentos persistidos, logs compartidos o artefactos URLs de base de datos, SAS, tokens, claves, cookies, contraseñas ni destinatarios personales.
+
+## Infraestructura y operaciones
+
+Consultar [el runbook Terraform de validación](../../infra/azure/terraform/README.md) para bootstrap de estado privado, inicialización/migración del estado remoto, configuración sin secretos, plan/aplicación aislada y restricciones de publicación. La infraestructura creada para validación usa Flex Consumption Linux en Brazil South, Node 22, 2 instancias máximas por grupo, concurrencia HTTP 4 y pool Prisma 3. El presupuesto configurado es de USD 5 al mes con alertas al 50/80/100%; Azure no impone un tope de gasto. No se confirmó la elegibilidad/cuota de créditos Student.
+
+Para validar manualmente: comprobar `https://falta-gente-val-88b74fe6.azurewebsites.net/health` y consultar `/api/v1/sports`. Los scripts controlados ejercitan registro, verificación y recuperación directamente contra Azure. La validación del frontend Vercel contra Azure corresponde a la etapa de traslado autorizada y coordinada; el frontend público sigue usando Render.
+
+En caso de incidente aislado, detener o deshabilitar primero la Function App desde Azure Portal o CLI con el nombre obtenido de Terraform y conservar la rama Neon de validación hasta concluir el análisis. No ejecutar comandos de rollback Terraform a ciegas ni borrar el estado. El procedimiento de producción y rollback requiere una decisión posterior que coordine proxy, migraciones y scheduler; no se ejecuta aquí.

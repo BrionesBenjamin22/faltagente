@@ -5,7 +5,7 @@ status: pending
 phase: deployment
 depends_on: []
 created_at: 2026-11-27T19:28:10-03:00
-updated_at: 2026-11-27T19:28:10-03:00
+updated_at: 2026-11-30T00:00:00-03:00
 started_at: null
 resolved_at: null
 resolution_commit: null
@@ -17,9 +17,19 @@ resolution_commit: null
 
 Adaptar el backend de Falta Gente para Azure Functions conservando NestJS, Express, Prisma y el monolito modular. Mantener Vercel, Neon y Brevo. Preparar primero el código y sus verificaciones; trasladar producción por etapas, después de la validación manual del usuario.
 
-La adaptación de código está implementada y se verificó localmente con el host oficial de Azure Functions, Azurite y PostgreSQL/PostGIS descartables. El empaquetado Linux conserva las dependencias nativas de Prisma y Argon2. Ver [implementación y operación](../../../apps/api/AZURE_FUNCTIONS.md).
+La adaptación de código está implementada y se verificó localmente con el host oficial de Azure Functions, Azurite y PostgreSQL/PostGIS descartables. El empaquetado Linux conserva las dependencias nativas de Prisma y Argon2. También se creó una Function App de validación aislada con Terraform y una rama Neon separada. Ver [implementación y operación](../../../apps/api/AZURE_FUNCTIONS.md) y [runbook Terraform](../../../infra/azure/terraform/README.md).
 
-La tarea permanece pendiente de infraestructura, despliegue aislado y validación remota de Azure y Vercel. Los commits de adaptación no representan el cierre del traslado productivo. Terraform y los recursos se preparan en una etapa separada; producción continúa en Render y Vercel.
+La etapa aislada de infraestructura y validación Azure está completada; la tarea permanece pendiente del flujo Vercel contra Azure y del traslado productivo aprobado. La validación manual confirmó health, deportes y recepción de correo Brevo. Las pruebas remotas aisladas de seguridad, auth, reservas, waitlist y timer pasaron. Producción continúa con frontend Vercel y API Render/Neon. Los commits de adaptación no representan el cierre del traslado productivo.
+
+## Avance de validación aislada (2026-11-30)
+
+- Recursos Azure: Linux Node 22 Flex Consumption en Brazil South, máximo de dos instancias por grupo de funciones, concurrencia HTTP cuatro y pool Prisma tres. Sin instancias siempre activas.
+- Terraform: state privado con Entra, versionado, retención y protección contra destrucción; validation state separado. La Function App se publica sólo después de verificar aislamiento.
+- Seguridad de operación: runtime con managed identity y lectura de Key Vault/Storage; autenticación básica de publicación deshabilitada. El despliegue activo usa OneDeploy ARM desde Blob privado con SAS delegada temporal en memoria. El publicador SCM falló con reset de conexión y no se usa para publicar.
+- Costo: presupuesto configurado de USD 5 al mes con alertas al 50/80/100%; no es un hard cap. La consulta CLI no confirmó la cuota regional de Student; el usuario autorizó continuar la demostración sin ampliar los límites aprobados.
+- Verificación remota: health y consulta de deportes; 110 solicitudes para demostrar que encabezados de IP falsificados comparten el bucket real y reciben respuesta del throttler; pruebas automatizadas remotas de CORS, CSRF, Origin, cookies seguras, login, refresh, logout, reserva concurrente sin sobreventa, cancelación, oferta waitlist, aceptación y expiración por timer; registro, verificación y recuperación de contraseña con dos correos Brevo entregados.
+- Estado manual: el usuario confirmó health, catálogo de deportes y recepción de correo. Los secretos, tokens, valores de conexión y salidas con credenciales quedan fuera de Git.
+- Pendiente: probar el frontend Vercel usando Azure como API y aprobar el cambio productivo. No cambiar `API_INTERNAL_URL`, migrar producción ni mover el scheduler hasta una etapa autorizada y coordinada.
 
 No separar dominios en microservicios ni agregar Redis, colas o una migración de proveedor de base de datos. Conservar contratos HTTP, payloads, permisos, estados y reglas de reservas.
 
