@@ -1,0 +1,28 @@
+# Despliegues y releases coordinados
+
+Implementación en `feature/cd-releases`. La activación productiva permanece pendiente; estos archivos no acreditan un despliegue real ni la publicación de la referencia inicial.
+
+## Flujo implementado
+
+- CI conserva sus verificaciones y agrega empaquetado Linux de Functions, revisión del ZIP, smoke descartable y manifiesto con SHA, ejecución CI y checksum.
+- `production-release.yml` selecciona el commit de `main` y su ejecución CI exitosa. La versión se calcula a partir de commits no merge: `feat` y cambios incompatibles en `0.x` incrementan minor; los restantes incrementan patch.
+- `deploy-production.yml` serializa las operaciones con `falta-gente-production`, prepara Vercel sin dominio, verifica Azure/Neon/Key Vault y migraciones, publica la API, promueve web y observa diez minutos antes de publicar la release.
+- `production-rollback.yml` permite seleccionar una release publicada o recuperar una operación interrumpida. No restaura datos ni revierte migraciones.
+- El registro privado usa escrituras condicionales por ETag. Una aplicación saludable cuya release no pudo publicarse conserva un estado pendiente para reintentar esa publicación sin volver a desplegar.
+- `apps/web/vercel.json` desactiva el despliegue Git nativo. Los workflows permanecen inactivos salvo `CD_ENABLED=true`.
+
+## Contratos y seguridad
+
+El ZIP y `manifest.json` identifican el artefacto CI por commit, run y digest. La release adjunta `azure-functions.zip`, `azure-functions.zip.sha256` y `release-manifest.json`, con versión y despliegues Azure/Vercel. No se actualiza `package.json` automáticamente ni se reemplazan artefactos publicados.
+
+El environment `production` debe permitir sólo `main`. La identidad Azure usa OIDC; el token Vercel se guarda como secreto de ese environment. La consulta de `_prisma_migrations` usa una credencial dedicada de lectura en Key Vault. CD no ejecuta DDL, seeds, Terraform ni rotaciones, ni utiliza credenciales locales de `.runtime`.
+
+Los smokes productivos no crean usuarios ni fixtures. Verifican salud, catálogo, sesión anónima y protecciones de cookies, Origin y CSRF. No hay nuevos endpoints públicos.
+
+## Activación y evidencia pendientes
+
+La lista de trabajo restante y las comprobaciones aún necesarias se mantienen en [CD-01](tasks/pending/CD-01-releases.md). No habilitar CD sólo por haber incorporado los workflows.
+
+La referencia `v0.1.0` debe corresponder al commit `8d54c77` y conservar el paquete API y despliegue Vercel efectivamente validados. Todavía no se creó ese tag ni su release. Debe verificarse esa procedencia antes de usarla como origen de rollback.
+
+Render permanece fuera de las rutas de despliegue y recuperación habituales. Las migraciones productivas y su compatibilidad con esquema y datos anteriores requieren un proceso controlado independiente.

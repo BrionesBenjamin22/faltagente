@@ -60,6 +60,10 @@ No guardar en documentación, argumentos persistidos, logs compartidos o artefac
 
 ## Infraestructura y operaciones
 
+### CD coordinado
+
+El flujo de CD usa `publish-production.ps1` para actualizar la Function App productiva activa, verifica la finalización de OneDeploy y registra evidencia del despliegue. Esto reemplaza el requisito anterior de mantenerla detenida en ese publicador; los scripts de validación aislada conservan sus propias restricciones. No se ejecutan migraciones ni seeds productivos desde CD. El paquete, checksum y manifiesto vinculan la API con la versión web. Consultar [CD](../../docs/CD.md) y [los pendientes de activación](../../docs/tasks/pending/CD-01-releases.md). La existencia del pipeline no acredita un traslado ni una publicación remota.
+
 Consultar [el runbook Terraform de validación](../../infra/azure/terraform/README.md) para bootstrap de estado privado, inicialización/migración del estado remoto, configuración sin secretos, plan/aplicación aislada y restricciones de publicación. La infraestructura creada para validación usa Flex Consumption Linux en Brazil South, Node 22, 2 instancias máximas por grupo, concurrencia HTTP 4 y pool Prisma 3. El presupuesto configurado es de USD 5 al mes con alertas al 50/80/100%; Azure no impone un tope de gasto. No se confirmó la elegibilidad/cuota de créditos Student.
 
 Para validar manualmente: comprobar `https://falta-gente-val-88b74fe6.azurewebsites.net/health` y consultar `/api/v1/sports`. Los scripts controlados ejercitan registro, verificación y recuperación directamente contra Azure. La validación del frontend Vercel contra Azure corresponde a la etapa de traslado autorizada y coordinada; el frontend público sigue usando Render.
