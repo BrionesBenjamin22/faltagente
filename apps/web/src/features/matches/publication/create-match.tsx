@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useForm, useWatch } from "react-hook-form";
+import { ArrowLeft, ArrowRight, CalendarDays, Check, Clock3, MapPin, ShieldCheck, UsersRound } from "lucide-react";
+import { getSportVariant, SportCourt, SportIcon } from "../detail/sport-court";
 import { useSession } from "@/features/auth/session";
 import { SessionLoading } from "@/features/auth/session-loading";
 import { useLocations } from "@/features/locations/hooks";
@@ -39,8 +41,18 @@ function CreateMatchForm() {
     defaultValues: { sportId: "", sportFormatId: "", locationId: session.session?.user?.primaryLocation?.id ?? "", date: "", time: "", placeName: "", address: "", pricePerPerson: "", totalPlaces: "", description: "" },
   });
   const { control, handleSubmit, setError, setFocus, formState: { isSubmitting } } = form;
-  const sportId = useWatch({ control, name: "sportId" });
+  const preview = useWatch({ control });
+  const sportId = preview.sportId ?? "";
   const selectedSport = sports.data?.find(sport => sport.id === sportId);
+  const sport = getSportVariant(selectedSport?.slug ?? "");
+  const locationName = locations.data?.find(location => location.id === preview.locationId)?.name;
+  const venue = preview.placeName?.trim() || "Tu lugar de juego";
+  const datePreview = preview.date && /^\d{4}-\d{2}-\d{2}$/.test(preview.date)
+    ? preview.date.split("-").reverse().join("/") : "Fecha a confirmar";
+  const amount = Number(preview.pricePerPerson);
+  const pricePreview = preview.pricePerPerson?.trim() && Number.isFinite(amount) && amount >= 0
+    ? amount === 0 ? "Gratis" : `$ ${amount.toLocaleString("es-AR", { maximumFractionDigits: 2 })}`
+    : "A definir";
   const busy = isSubmitting || published;
   async function submit(values: CreateMatchValues) {
     if (published || mutation.isPending) return;
@@ -66,14 +78,64 @@ function CreateMatchForm() {
       setFeedback(error instanceof ApiError && error.code === "PARTICIPATION_DATE_CONFLICT" ? "Lo sentimos! Ya tenés una participación confirmada en esa fecha. Elegí otro día para publicar." : errorMessage(error));
     }
   }
-  return <div className={styles.page}>
-    <div className={`actions ${styles.navigation}`}><Link href="/partidos">Volver a partidos</Link><Link href="/mis-partidos">Mis partidos</Link></div>
-    <header className={styles.header}><h1>Publicar partido</h1><p className="muted">Ya tenés el lugar. Contá cuándo juegan y cuántos lugares faltan.</p></header>
-    <form className={styles.form} onSubmit={handleSubmit(submit)} noValidate aria-busy={busy}>
-      <MatchFormFields form={form} busy={busy} />
-      {feedback ? <p role="alert" className="error">{feedback}</p> : null}
-      {published ? <p role="status" className="notice">Partido publicado correctamente. Volviendo al inicio…</p> : null}
-      <div className="actions"><button className="button" type="submit" disabled={busy || !sports.data?.length || !locations.data?.length}>{busy ? "Publicando…" : "Publicar partido"}</button><Link href="/partidos" className="button secondary">Volver</Link></div>
-    </form>
+  return <div className={styles.page} data-publicar-partido>
+    <nav className={styles.navigation} aria-label="Ruta de navegación">
+      <Link href="/partidos"><ArrowLeft size={16} aria-hidden="true" /> Volver a partidos</Link>
+      <span aria-hidden="true">/</span>
+      <span>Publicar encuentro</span>
+    </nav>
+
+    <header className={styles.hero} data-sport={sport}>
+      <div className={styles.heroContent}>
+        <p className={styles.eyebrow}><SportIcon sport={sport} aria-hidden="true" /> ARMÁ EL PRÓXIMO ENCUENTRO</p>
+        <h1>Publicá tu <span>partido.</span></h1>
+        <p className={styles.heroDescription}>Vos ponés el lugar y el horario. Nosotros te ayudamos a encontrar los jugadores que faltan.</p>
+        <div className={styles.heroPills} aria-label="Pasos del formulario">
+          <span><Check size={14} aria-hidden="true" /> Deporte y fecha</span>
+          <span><Check size={14} aria-hidden="true" /> Lugar</span>
+          <span><Check size={14} aria-hidden="true" /> Cupos y precio</span>
+        </div>
+      </div>
+      <div className={styles.heroArt} aria-hidden="true"><SportCourt sport={sport} aria-hidden="true" /></div>
+    </header>
+
+    <div className={styles.layout}>
+      <form className={styles.form} onSubmit={handleSubmit(submit)} noValidate aria-busy={busy}>
+        <div className={styles.formHeading}>
+          <span className={styles.kicker}>DATOS DEL ENCUENTRO</span>
+          <h2>Contanos los detalles.</h2>
+          <p>Completá los campos para que otros jugadores encuentren tu partido.</p>
+        </div>
+        <div className={styles.formFields}><MatchFormFields form={form} busy={busy} /></div>
+        {feedback ? <p role="alert" className={`error ${styles.feedback}`}>{feedback}</p> : null}
+        {published ? <p role="status" className="notice">Partido publicado correctamente. Volviendo al inicio…</p> : null}
+        <div className={styles.submitBar}>
+          <div className={styles.submitNote}><ShieldCheck size={19} aria-hidden="true" /><span>Podrás gestionar tu partido desde <strong>Mis partidos</strong>.</span></div>
+          <div className={styles.formActions}>
+            <Link href="/partidos" className="button secondary">Volver</Link>
+            <button className="button" type="submit" disabled={busy || !sports.data?.length || !locations.data?.length}>{busy ? "Publicando…" : "Publicar partido"}<ArrowRight size={17} aria-hidden="true" /></button>
+          </div>
+        </div>
+      </form>
+
+      <aside className={styles.side} aria-label="Vista previa de tu partido">
+        <div className={styles.previewCard} data-sport={sport}>
+          <div className={styles.previewHeading}><span className={styles.kicker}>ASÍ SE VERÁ TU PARTIDO</span><span className={styles.previewLive}>VISTA PREVIA</span></div>
+          <div className={styles.previewPitch} aria-hidden="true"><SportCourt sport={sport} aria-hidden="true" /></div>
+          <div className={styles.previewBody}>
+            <div className={styles.previewSport}><SportIcon sport={sport} aria-hidden="true" />{selectedSport?.name || "Elegí un deporte"}</div>
+            <strong className={styles.previewVenue}>{venue}</strong>
+            <div className={styles.previewFacts}>
+              <span><CalendarDays size={16} aria-hidden="true" />{datePreview}</span>
+              <span><Clock3 size={16} aria-hidden="true" />{preview.time || "Hora a definir"}</span>
+              <span><MapPin size={16} aria-hidden="true" />{locationName || "Elegí una localidad"}</span>
+              <span><UsersRound size={16} aria-hidden="true" />{preview.totalPlaces || "—"} lugares</span>
+            </div>
+            <div className={styles.previewFooter}><span>PRECIO POR PERSONA</span><strong>{pricePreview}</strong></div>
+          </div>
+        </div>
+        <p className={styles.sideFootnote}><ShieldCheck size={17} aria-hidden="true" /> Esta vista es orientativa. Los datos se publican cuando confirmás el formulario.</p>
+      </aside>
+    </div>
   </div>;
 }
