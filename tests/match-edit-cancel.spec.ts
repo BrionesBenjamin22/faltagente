@@ -98,12 +98,12 @@ test('organizer actions load and recover independently of public detail without 
       else await route.continue();
     });
     await page.goto(`/partidos/${data.match.id}`);
-    await expect(page.getByText(data.match.venueName, { exact: true })).toBeVisible();
+    await expect(page.getByText(data.match.venueName, { exact: true }).first()).toBeVisible();
     await expect(page.getByText('Cargando acciones del partido…', { exact: true })).toBeVisible();
     await expectNoAuditSections(page);
     release();
     await expect(page.getByRole('button', { name: 'Reintentar acciones del partido', exact: true })).toBeVisible();
-    await expect(page.getByText(data.match.venueName, { exact: true })).toBeVisible();
+    await expect(page.getByText(data.match.venueName, { exact: true }).first()).toBeVisible();
     await expect(page.getByRole('link', { name: 'Editar', exact: true })).toHaveCount(0);
     failManagement = false;
     await page.getByRole('button', { name: 'Reintentar acciones del partido', exact: true }).click();

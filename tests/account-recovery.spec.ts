@@ -57,6 +57,7 @@ test('landing offers registration and public discovery without an authenticated 
   await page.screenshot({ path: '.runtime/iteration2-landing-dark.png', fullPage: true, animations: 'disabled' });
   await page.getByRole('link', { name: 'Buscar un partido', exact: true }).click();
   await expect(page).toHaveURL(/\/partidos/);
+
   await chooseLocation(page, 'Localidad seleccionada', 'Tolosa');
   await expect(page.getByRole('heading', { name: 'Partidos en Tolosa', exact: true })).toBeVisible();
 });

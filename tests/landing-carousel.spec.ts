@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { chooseLocation } from './support/ui';
+import { chooseLocation, openDiscoveryAdvancedFilters } from './support/ui';
 
 // Public, read-only suite: deliberately uses no auth/Prisma/email harness.
 const titles = ['Elegí dónde jugar', 'Encontrá tu partido', 'Sumate a jugar'];
@@ -64,6 +64,7 @@ test('unknown route returns 404 with one shared shell and working recovery links
   await expect(reducedCode.locator('[aria-hidden="true"]').first()).toHaveText('404');
   await page.getByRole('link', { name: 'Buscar un partido', exact: true }).click();
   await expect(page).toHaveURL(/\/partidos$/);
+  await openDiscoveryAdvancedFilters(page);
   await expect(page.getByRole('combobox', { name: 'Localidad seleccionada', exact: true })).toBeVisible();
 });
 
