@@ -23,13 +23,13 @@ RUN pnpm --filter api build
 
 FROM base AS production-dependencies
 RUN --mount=type=cache,id=falta-gente-functions-pnpm,target=/pnpm/store \
-    pnpm --filter api install --prod --frozen-lockfile --ignore-scripts --store-dir /pnpm/store
+    pnpm --filter api install --prod --frozen-lockfile --ignore-scripts --config.node-linker=hoisted --store-dir /pnpm/store
 COPY apps/api/prisma/schema.prisma ./apps/api/prisma/schema.prisma
 RUN pnpm --filter api db:generate \
-    && find /workspace/node_modules/.pnpm -maxdepth 1 -type d -name 'typescript@*' -exec rm -rf '{}' + \
-    && find /workspace/node_modules /workspace/apps/api/node_modules -type l -name typescript -delete \
-    && rm -f /workspace/node_modules/.bin/tsc /workspace/node_modules/.bin/tsserver \
-             /workspace/apps/api/node_modules/.bin/tsc /workspace/apps/api/node_modules/.bin/tsserver
+    && mkdir -p /workspace/apps/api/node_modules \
+    && rm -rf /workspace/node_modules/next /workspace/node_modules/@next \
+    && find /workspace/node_modules /workspace/apps/api/node_modules -type d -name .bin -prune -exec rm -rf '{}' + \
+    && test -z "$(find /workspace/node_modules /workspace/apps/api/node_modules -type l -print -quit)"
 
 # Azure's Functions host image supplies Functions v4 and the Node 22 worker.
 FROM mcr.microsoft.com/azure-functions/node:4-node22 AS functions
@@ -46,13 +46,12 @@ COPY --from=build /workspace/apps/api/prisma ./apps/api/prisma
 COPY apps/api/package.functions.json ./package.json
 COPY apps/api/host.json ./host.json
 
-# ZIP deployment must preserve pnpm's relative symlinks. This separate stage
-# creates the deployable package on Linux; the artifact only travels as a zip
-# across the Windows host boundary.
+# Azure extraction requires real dependency files rather than pnpm symlinks.
 FROM build AS package
 WORKDIR /package
 COPY --from=functions /home/site/wwwroot/ ./
-RUN zip -qyr /tmp/azure-functions.zip . \
+RUN test -z "$(find . -type l -print -quit)" \
+    && zip -qr /tmp/azure-functions.zip . \
     && unzip -q /tmp/azure-functions.zip -d /tmp/extracted \
     && test -f /tmp/extracted/host.json \
     && test -f /tmp/extracted/apps/api/dist/functions/index.js \

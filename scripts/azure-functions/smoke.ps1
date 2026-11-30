@@ -51,7 +51,7 @@ try {
     throw "Prisma could not connect to ephemeral PostGIS from the Functions network"
   }
   docker run --rm --network $apiContainer -e "DATABASE_URL=$databaseUrl" --entrypoint node $Image `
-    apps/api/node_modules/prisma/build/index.js migrate deploy --schema apps/api/prisma/schema.prisma | Out-Null
+    node_modules/prisma/build/index.js migrate deploy --schema apps/api/prisma/schema.prisma | Out-Null
   if ($LASTEXITCODE -ne 0) {
     docker logs $databaseContainer 2>&1
     throw "Could not apply API migrations to ephemeral PostGIS"
