@@ -39,7 +39,7 @@ export function AccountLayout({ children }: { children: ReactNode }) {
   return (
     <div className={styles.page} data-account-settings>
       <div className={styles.breadcrumb}>
-        <Link href="/partidos"><ArrowLeft size={16} aria-hidden="true" /> Volver a partidos</Link>
+        <Link href="/partidos" title="Volver a partidos"><ArrowLeft size={16} aria-hidden="true" /> Volver</Link>
         <span aria-hidden="true">/</span>
         <span>Mi cuenta</span>
       </div>
