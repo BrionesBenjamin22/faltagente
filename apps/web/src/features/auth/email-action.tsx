@@ -14,6 +14,7 @@ export function EmailAction({ mode }: { mode: "forgot" | "reset" | "verify" }) {
   const linkVersion = useRef(0);
   const [feedback, setFeedback] = useState(""); const [failed, setFailed] = useState(false); const [done, setDone] = useState(false);
   const [verificationSucceeded, setVerificationSucceeded] = useState(false);
+  const [resetSucceeded, setResetSucceeded] = useState(false);
   const [checkingSession, setCheckingSession] = useState(false);
   const [sessionCheckError, setSessionCheckError] = useState("");
   const verificationVersion = useRef<number | null>(null);
@@ -31,7 +32,7 @@ export function EmailAction({ mode }: { mode: "forgot" | "reset" | "verify" }) {
       return true;
     }
     function onHashChange() {
-      if (capture()) { verificationVersion.current = null; reset({ email: "", password: "" }); setFeedback(""); setFailed(false); setDone(false); setVerificationSucceeded(false); setCheckingSession(false); setSessionCheckError(""); }
+      if (capture()) { verificationVersion.current = null; reset({ email: "", password: "" }); setFeedback(""); setFailed(false); setDone(false); setVerificationSucceeded(false); setResetSucceeded(false); setCheckingSession(false); setSessionCheckError(""); }
     }
     capture();
     window.addEventListener("hashchange", onHashChange);
@@ -51,7 +52,18 @@ export function EmailAction({ mode }: { mode: "forgot" | "reset" | "verify" }) {
     try {
       let message: string;
       if (mode === "forgot") { await authService.requestReset(values.email.trim()); message = "Si el email corresponde a una cuenta, recibirá un enlace para restablecer su contraseña."; }
-      else if (mode === "reset") { await authService.reset(submittedToken, values.password); await session.synchronize(); message = "Contraseña actualizada correctamente. Ingrese con su nueva contraseña."; }
+      else if (mode === "reset") {
+        await authService.reset(submittedToken, values.password);
+        if (linkVersion.current !== submittedVersion) return;
+        if (token.current === submittedToken) token.current = "";
+        reset({ email: "", password: "" });
+        setResetSucceeded(true);
+        setDone(true);
+        // Refresh the existing session state without delaying password confirmation.
+        // Session query failures remain managed by the session provider.
+        void session.synchronize().catch(() => {});
+        return;
+      }
       else {
         await authService.verify(submittedToken);
         if (linkVersion.current !== submittedVersion) return;
@@ -89,6 +101,17 @@ export function EmailAction({ mode }: { mode: "forgot" | "reset" | "verify" }) {
     } finally {
       if (linkVersion.current === submittedVersion) setCheckingSession(false);
     }
+  }
+  if (mode === "reset" && resetSucceeded) {
+    return <ConfirmationSuccess
+      title="¡Contraseña actualizada!"
+      description="Tu contraseña se actualizó correctamente. Ya podés ingresar con tu nueva contraseña"
+      information="Te estamos redirigiendo al inicio de sesión"
+      actionLabel="Ir a iniciar sesión"
+      ready
+      countdownKey="password-reset-login"
+      onContinue={() => router.replace("/auth/login")}
+    />;
   }
   if (mode === "verify" && verificationSucceeded) {
     const isCheckingSession = checkingSession || session.isPending || session.isFetching;

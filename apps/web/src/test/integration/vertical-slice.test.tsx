@@ -309,7 +309,7 @@ it.each(["reset", "verify"] as const)("captures a new %s link on the same page a
   expect(fetchMock.mock.calls.filter(([url]) => url.endsWith(endpoint))).toHaveLength(1);
   if (mode === "reset") { expect(screen.getByLabelText("Nueva contraseña")).toHaveValue(""); fireEvent.change(screen.getByLabelText("Nueva contraseña"), { target: { value: "contraseña nueva segura" } }); }
   fireEvent.click(screen.getByRole("button", { name: mode === "reset" ? "Guardar contraseña" : "Verificar email" }));
-  if (mode === "reset") expect(await screen.findByText("Contraseña actualizada correctamente. Ingrese con su nueva contraseña.")).toBeInTheDocument(); else expect(await screen.findByRole("heading", { name: /Email verificado!/ })).toBeInTheDocument();
+  if (mode === "reset") expect(await screen.findByRole("heading", { name: "¡Contraseña actualizada!" })).toBeInTheDocument(); else expect(await screen.findByRole("heading", { name: /Email verificado!/ })).toBeInTheDocument();
   expect(fetchMock.mock.calls.filter(([url]) => url.endsWith(endpoint)).map(([, init]) => JSON.parse(init.body as string).token)).toEqual(["expired", "new-link"]);
 });
 it("keeps a newly captured email token when an older in-flight confirmation completes", async () => {
