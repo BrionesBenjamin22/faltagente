@@ -43,6 +43,20 @@ function az { $global:LASTEXITCODE = 0; '{"environment":"production"}' }
 try { Assert-Throws { Assert-ValidationRuntimeMetadata $subscription 'falta-gente-val-88b74fe6' } 'validation publication into promoted production app' }
 finally { Remove-Item Function:az }
 
+$originalInsightsInvoker = (Get-Item Function:Invoke-AzureJson).ScriptBlock
+$script:insightsCalls = @()
+function Invoke-AzureJson {
+  param([string[]]$Arguments)
+  $script:insightsCalls += ,$Arguments
+  if ($Arguments[0] -eq 'resource') { return '11111111-1111-1111-1111-111111111111' }
+  return [PSCustomObject]@{ tables = @() }
+}
+try {
+  $null = Invoke-ApplicationInsightsQuery 'insights-name' 'resource-group' $subscription "traces | where timestamp > ago(5m) and message == 'ok'"
+  if ($script:insightsCalls.Count -ne 2 -or $script:insightsCalls[0] -notcontains '--resource-group' -or $script:insightsCalls[0] -notcontains 'resource-group' -or $script:insightsCalls[0] -notcontains '--subscription' -or $script:insightsCalls[0] -notcontains $subscription -or $script:insightsCalls[1] -notcontains 'https://api.applicationinsights.io') { throw 'Application Insights query target was not scoped correctly.' }
+  if ($script:insightsCalls[1] -notcontains 'get' -or $script:insightsCalls[1] -notcontains 'https://api.applicationinsights.io/v1/apps/11111111-1111-1111-1111-111111111111/query?query=traces%20%7C%20where%20timestamp%20%3E%20ago%285m%29%20and%20message%20%3D%3D%20%27ok%27') { throw 'Application Insights query must use the encoded GET URL.' }
+} finally { Set-Item Function:Invoke-AzureJson $originalInsightsInvoker }
+
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('falta-gente-production-test-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $sandbox | Out-Null
 try {

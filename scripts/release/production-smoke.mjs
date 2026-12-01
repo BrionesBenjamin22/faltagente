@@ -12,12 +12,26 @@ function httpsOrigin(value) {
   return url;
 }
 
-async function request(base, path, init = {}) {
+async function request(base, path, init = {}, requestTimeoutMs = timeoutMs) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
   try { return await fetch(new URL(path, base), { redirect: 'manual', ...init, signal: controller.signal }); }
   catch { throw new Error(`Production smoke request failed for ${path}.`); }
   finally { clearTimeout(timer); }
+}
+
+export async function waitForReady({ baseUrl, fetchImpl = request, now = Date.now, sleep = (ms) => new Promise((resolveSleep) => setTimeout(resolveSleep, ms)) }) {
+  const base = httpsOrigin(baseUrl);
+  const deadline = now() + 180_000;
+  while (now() < deadline) {
+    try {
+      const response = await fetchImpl(base, '/health', { method: 'GET' }, Math.min(timeoutMs, deadline - now()));
+      if (response.status === 200 && now() <= deadline) return;
+    } catch { /* A cold start may reject connections until the deadline. */ }
+    const remaining = deadline - now();
+    if (remaining > 0) await sleep(Math.min(5_000, remaining));
+  }
+  throw new Error('API did not become available within three minutes.');
 }
 
 export async function smokeApi({ baseUrl, frontendOrigin, fetchImpl = request }) {
@@ -52,6 +66,8 @@ export async function smokeApi({ baseUrl, frontendOrigin, fetchImpl = request })
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
+    if (process.argv.slice(2).some((arg) => arg !== '--wait-ready') || process.argv.slice(2).length > 1) throw new Error('Invalid production smoke arguments.');
+    if (process.argv[2] === '--wait-ready') await waitForReady({ baseUrl: process.env.SMOKE_API_ORIGIN });
     const result = await smokeApi({ baseUrl: process.env.SMOKE_API_ORIGIN, frontendOrigin: process.env.SMOKE_FRONTEND_ORIGIN });
     console.log(JSON.stringify(result));
   } catch (error) {

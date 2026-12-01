@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { verifyCiArtifact } from '../release/verify-ci-artifact.mjs';
 import { checkMigrationState } from '../release/check-migrations.mjs';
-import { smokeApi } from '../release/production-smoke.mjs';
+import { smokeApi, waitForReady } from '../release/production-smoke.mjs';
 import { validateCiRun, validateProductionPolicy } from '../release/production-policy.mjs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
@@ -65,6 +65,22 @@ test('production smoke checks only read paths and rejects unsafe origins and mis
   assert.ok(calls.every(({ path }) => !/register|login|match|reservation/.test(path)));
   await assert.rejects(smokeApi({ baseUrl: 'http://api.example.test', frontendOrigin: 'https://app.example.test', fetchImpl }), /HTTPS origin/);
   await assert.rejects(smokeApi({ baseUrl: 'https://api.example.test', frontendOrigin: 'https://app.example.test/path', fetchImpl }), /HTTPS origin/);
+});
+
+test('initial readiness retries only health GET within three minutes', async () => {
+  let clock = 0;
+  const calls = [];
+  const sleep = async (ms) => { clock += ms; };
+  await waitForReady({ baseUrl: 'https://api.example.test', now: () => clock, sleep, fetchImpl: async (_base, path, init, timeout) => {
+    calls.push({ path, method: init.method, timeout });
+    if (calls.length === 1) throw new Error('offline');
+    return { status: calls.length === 2 ? 503 : 200 };
+  } });
+  assert.equal(clock, 10_000);
+  assert.ok(calls.every((call) => call.path === '/health' && call.method === 'GET' && call.timeout <= 30_000));
+  clock = 0;
+  await assert.rejects(waitForReady({ baseUrl: 'https://api.example.test', now: () => clock, sleep, fetchImpl: async () => ({ status: 503 }) }), /three minutes/);
+  assert.equal(clock, 180_000);
 });
 
 test('production environment policy accepts GitHub API branch_policies response and rejects PR or broad access', () => {

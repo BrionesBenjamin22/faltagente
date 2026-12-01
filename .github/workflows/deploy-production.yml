@@ -223,7 +223,7 @@ jobs:
         env:
           SMOKE_API_ORIGIN: ${{ vars.AZURE_FUNCTION_HOST_ORIGIN }}
           SMOKE_FRONTEND_ORIGIN: ${{ vars.APP_PUBLIC_ORIGIN }}
-        run: node scripts/release/production-smoke.mjs
+        run: node scripts/release/production-smoke.mjs --wait-ready
       - name: Promote the already built frontend
         id: promote_web
         shell: bash
@@ -246,7 +246,7 @@ jobs:
         shell: pwsh
         env:
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-        run: ./scripts/azure-functions/observe-production.ps1 -ApiOrigin $env:AZURE_PUBLIC_API_ORIGIN -FrontendOrigin $env:APP_PUBLIC_ORIGIN -ApplicationInsightsName $env:APPLICATION_INSIGHTS_NAME
+        run: ./scripts/azure-functions/observe-production.ps1 -ApiOrigin $env:AZURE_PUBLIC_API_ORIGIN -FrontendOrigin $env:APP_PUBLIC_ORIGIN -ApplicationInsightsName $env:APPLICATION_INSIGHTS_NAME -ResourceGroup $env:AZURE_RESOURCE_GROUP -SubscriptionId $env:AZURE_SUBSCRIPTION_ID
       - name: Mark deployment healthy and release pending
         id: release_pending
         shell: pwsh
@@ -344,12 +344,15 @@ jobs:
           if ($sha -cne $release.apiPackage.sha256) { throw 'Previous API package digest does not match the immutable release manifest.' }
           [IO.File]::WriteAllText("$zip.release.json", (@{ commit=$release.commit; sha256=$sha } | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
           ./scripts/azure-functions/publish-production.ps1 -SubscriptionId $env:AZURE_SUBSCRIPTION_ID -Commit ($tag.TrimStart('v')) -NeonProjectId $env:NEON_PROJECT_ID -NeonBranchId $env:NEON_BRANCH_ID -NeonEndpointId $env:NEON_ENDPOINT_ID -DatabaseName $env:NEON_DATABASE -TargetEvidenceFile (Join-Path $env:RUNNER_TEMP 'neon-evidence.json') -AppName $env:AZURE_FUNCTION_APP_NAME -VaultName $env:AZURE_KEY_VAULT_NAME -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -KuduStateBlobName $env:AZURE_KUDU_STATE_BLOB -ResourceGroup $env:AZURE_RESOURCE_GROUP -PackageContainer $env:AZURE_PACKAGE_CONTAINER -PackagePath $zip -Rollback
-          node scripts/release/production-smoke.mjs
+          node scripts/release/production-smoke.mjs --wait-ready
+          if ($LASTEXITCODE -ne 0) { throw 'Restored API did not pass smoke checks.' }
           cd apps/web
           vercel promote $env:PREVIOUS_VERCEL_URL --yes
+          if ($LASTEXITCODE -ne 0) { throw 'Previous frontend deployment could not be restored; production state remains in progress.' }
           cd ../..
           $env:SMOKE_API_ORIGIN = $env:AZURE_PUBLIC_API_ORIGIN
           node scripts/release/production-smoke.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Public API did not pass smoke checks after rollback.' }
           ./scripts/azure-functions/production-state.ps1 -Action rollback -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID
       - name: Clear guarded operation when production was not modified
         if: ${{ always() && steps.recovery_decision.outputs.abort == 'true' }}

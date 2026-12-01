@@ -164,7 +164,7 @@ jobs:
           SELECTED_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          node scripts/release/production-smoke.mjs
+          node scripts/release/production-smoke.mjs --wait-ready
           npm install --global "vercel@$VERCEL_CLI_VERSION"
           cd apps/web
           vercel link --yes --project "$VERCEL_PROJECT_ID" --scope "$VERCEL_ORG_ID"
@@ -180,7 +180,7 @@ jobs:
           node scripts/release/production-smoke.mjs
           pnpm exec playwright install --with-deps chromium
           node scripts/release/production-browser-smoke.mjs
-          pwsh ./scripts/azure-functions/observe-production.ps1 -ApiOrigin "$SMOKE_API_ORIGIN" -FrontendOrigin "$SMOKE_FRONTEND_ORIGIN" -ApplicationInsightsName "$APPLICATION_INSIGHTS_NAME"
+          pwsh ./scripts/azure-functions/observe-production.ps1 -ApiOrigin "$SMOKE_API_ORIGIN" -FrontendOrigin "$SMOKE_FRONTEND_ORIGIN" -ApplicationInsightsName "$APPLICATION_INSIGHTS_NAME" -ResourceGroup "$AZURE_RESOURCE_GROUP" -SubscriptionId "$AZURE_SUBSCRIPTION_ID"
       - name: Commit recovered or selected production version
         shell: pwsh
         env:

@@ -18,6 +18,14 @@ function Invoke-AzureJson {
   }
 }
 
+function Invoke-ApplicationInsightsQuery {
+  param([string]$Name, [string]$ResourceGroup, [string]$SubscriptionId, [string]$Query)
+  $appId = Invoke-AzureJson @('resource','show','--resource-type','Microsoft.Insights/components','--name',$Name,'--resource-group',$ResourceGroup,'--subscription',$SubscriptionId,'--query','properties.AppId')
+  if ($appId -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$') { throw 'Application Insights application ID is invalid.' }
+  $encoded = [Uri]::EscapeDataString($Query).Replace('(', '%28').Replace(')', '%29').Replace("'", '%27')
+  return Invoke-AzureJson @('rest','--method','get','--url',"https://api.applicationinsights.io/v1/apps/$appId/query?query=$encoded",'--resource','https://api.applicationinsights.io')
+}
+
 function Assert-ValidationTarget {
   param([string]$SubscriptionId, [string]$AppName)
   if ($SubscriptionId -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$') { throw 'An explicit subscription UUID is required.' }

@@ -3,6 +3,8 @@ param(
   [Parameter(Mandatory)][string]$ApiOrigin,
   [Parameter(Mandatory)][string]$FrontendOrigin,
   [Parameter(Mandatory)][string]$ApplicationInsightsName,
+  [Parameter(Mandatory)][string]$ResourceGroup,
+  [Parameter(Mandatory)][string]$SubscriptionId,
   [int]$ObservationMinutes = 10,
   [int]$IntervalSeconds = 30
 )
@@ -31,7 +33,7 @@ while ([DateTimeOffset]::UtcNow -lt $deadline) {
     if ($failureCount -ge 3) { throw 'Three production smoke checks failed consecutively; start coordinated rollback.' }
   }
   try {
-    $result = Invoke-AzureJson @('monitor','app-insights','query','--app',$ApplicationInsightsName,'--analytics-query',$query)
+    $result = Invoke-ApplicationInsightsQuery $ApplicationInsightsName $ResourceGroup $SubscriptionId $query
     $rows = @($result.tables[0].rows)
     if ($rows.Count -gt 0) { $lastTimerSuccess = [DateTimeOffset]::Parse([string]$rows[0][0]) }
   } catch { throw 'Timer trigger health could not be verified; start coordinated rollback.' }
