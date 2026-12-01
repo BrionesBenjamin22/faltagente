@@ -21,6 +21,16 @@ Por decisión temporal del usuario, las contraseñas de registro, restablecimien
 
 Los enlaces nuevos abiertos sobre la misma pantalla se capturan también mediante `hashchange`: se retira el fragmento, se limpia el formulario y su resultado anterior. Las respuestas de una solicitud anterior no borran el token ni alteran el resultado del enlace nuevo. No se ejecutan mutaciones al navegar al enlace.
 
+## UI-POST-01: confirmación de email
+
+Tras una verificación exitosa, `/auth/verify-email` reemplaza el formulario por «¡Email verificado!» y «Tu dirección de email fue verificada correctamente». `features/auth/email-action.tsx` conserva la mutación existente y sincroniza la sesión mediante `useSession`; la confirmación se muestra antes de finalizar esa consulta. Con sesión autenticada continúa a `/`; sin sesión, a `/auth/login`. Usa `router.replace` y no inicia la espera de tres segundos hasta resolver el destino. El botón permite continuar inmediatamente una vez disponible.
+
+`features/auth/confirmation-success.tsx` recibe textos, disponibilidad, una clave opaca del contador y callbacks de continuación/reintento. No consulta sesión ni conoce rutas o tokens. Su CSS Module reutiliza los tokens de los temas claro y oscuro, `auth-panel`, `button` y el icono Lucide `CircleCheck`. El título recibe foco y anuncia el éxito; la barra usa tiempo transcurrido real, comparte el plazo de navegación y se actualiza discretamente con movimiento reducido. La continuación manual, el desmontaje o un cambio de destino cancelan los recursos pendientes; una guarda evita continuaciones duplicadas.
+
+Si falla la consulta de sesión, se conserva el éxito de verificación y se ofrece reintentar únicamente esa consulta, sin consumir nuevamente el enlace. Los errores de verificación mantienen el formulario y no redirigen. Se conserva la captura del token en memoria, la eliminación del fragmento y la protección frente a respuestas de enlaces anteriores; un enlace nuevo también cancela el contador anterior. No cambian contratos API, cookies, permisos, validaciones backend, CSRF ni los flujos de recuperación y restablecimiento de contraseña.
+
+`confirmation-success.test.tsx` y `src/test/integration/vertical-slice.test.tsx` cubren tiempos, progreso, accesibilidad, limpieza, sesión pendiente, errores, reintento y enlaces reemplazados. Ejecutar `pnpm exec playwright test tests/email-verification-confirmation.spec.ts` desde la raíz para los siete escenarios de navegador, incluidos desktop/mobile, temas y movimiento reducido. Esa suite usa respuestas API interceptadas, comprueba errores inesperados de consola y no envía emails ni escribe datos: no sustituye una validación integrada con tokens reales del backend. Las capturas locales se guardan en `.runtime/` y no se versionan.
+
 ## Módulos y contratos
 
 `features/auth/types.ts` define los contratos de sesión y usuario; `features/auth/service.ts` conserva las mutaciones de autenticación. `features/locations/service.ts` consume `GET /locations` (`{items}`) y `features/matches/service.ts` consume `GET /matches?page=<n>` (`{items,total,page,pageSize,hasMore}`), con `locationId` y `preferredLocationId` opcionales. El backend conserva las reglas de visibilidad y páginas de 9; el cliente ofrece carga progresiva. Fechas se muestran en `America/Argentina/Buenos_Aires`, precios en ARS.
