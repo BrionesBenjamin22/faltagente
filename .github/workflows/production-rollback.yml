@@ -34,6 +34,7 @@ jobs:
       AZURE_KEY_VAULT_NAME: ${{ vars.AZURE_KEY_VAULT_NAME }}
       AZURE_PACKAGE_STORAGE_ACCOUNT: ${{ vars.AZURE_PACKAGE_STORAGE_ACCOUNT }}
       AZURE_PACKAGE_CONTAINER: ${{ vars.AZURE_PACKAGE_CONTAINER }}
+      AZURE_KUDU_STATE_BLOB: ${{ vars.AZURE_KUDU_STATE_BLOB }}
       AZURE_PRODUCTION_STATE_BLOB: ${{ vars.AZURE_PRODUCTION_STATE_BLOB }}
       AZURE_MIGRATION_SECRET_NAME: ${{ vars.AZURE_MIGRATION_SECRET_NAME }}
       AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
@@ -44,7 +45,6 @@ jobs:
       AZURE_PUBLIC_API_ORIGIN: ${{ vars.AZURE_PUBLIC_API_ORIGIN }}
       AZURE_FUNCTION_HOST_ORIGIN: ${{ vars.AZURE_FUNCTION_HOST_ORIGIN }}
       APP_PUBLIC_ORIGIN: ${{ vars.APP_PUBLIC_ORIGIN }}
-      PRODUCTION_NEON_EVIDENCE: ${{ vars.PRODUCTION_NEON_EVIDENCE }}
       APPLICATION_INSIGHTS_NAME: ${{ vars.APPLICATION_INSIGHTS_NAME }}
       VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
       VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
@@ -113,7 +113,7 @@ jobs:
       - name: Verify active Azure target and production migration state
         shell: pwsh
         run: |
-          ./scripts/azure-functions/preflight-production.ps1 -SubscriptionId $env:AZURE_SUBSCRIPTION_ID -ResourceGroup $env:AZURE_RESOURCE_GROUP -AppName $env:AZURE_FUNCTION_APP_NAME -VaultName $env:AZURE_KEY_VAULT_NAME -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -PackageContainer $env:AZURE_PACKAGE_CONTAINER -NeonBranchId $env:NEON_BRANCH_ID -NeonEndpointId $env:NEON_ENDPOINT_ID -DatabaseName $env:NEON_DATABASE -MigrationSecretName $env:AZURE_MIGRATION_SECRET_NAME
+          ./scripts/azure-functions/preflight-production.ps1 -SubscriptionId $env:AZURE_SUBSCRIPTION_ID -ResourceGroup $env:AZURE_RESOURCE_GROUP -AppName $env:AZURE_FUNCTION_APP_NAME -VaultName $env:AZURE_KEY_VAULT_NAME -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -PackageContainer $env:AZURE_PACKAGE_CONTAINER -KuduStateBlobName $env:AZURE_KUDU_STATE_BLOB -NeonBranchId $env:NEON_BRANCH_ID -NeonEndpointId $env:NEON_ENDPOINT_ID -DatabaseName $env:NEON_DATABASE -MigrationSecretName $env:AZURE_MIGRATION_SECRET_NAME
       - name: Require rollback target schema to match applied migrations
         shell: bash
         env:
@@ -140,16 +140,19 @@ jobs:
         id: publish_api
         shell: pwsh
         env:
-          NEON_EVIDENCE: ${{ vars.PRODUCTION_NEON_EVIDENCE }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.PRODUCTION_NEON_PROJECT_ID }}
+          NEON_BRANCH_ID: ${{ vars.PRODUCTION_NEON_BRANCH_ID }}
+          NEON_ENDPOINT_ID: ${{ vars.PRODUCTION_NEON_ENDPOINT_ID }}
+          NEON_DATABASE: ${{ vars.PRODUCTION_NEON_DATABASE }}
+          NEON_EVIDENCE_FILE: ${{ runner.temp }}/neon-evidence.json
           SELECTED_TAG: ${{ inputs.tag }}
           DEPLOYMENT_EVIDENCE: ${{ runner.temp }}/rollback/azure-deployment.json
         run: |
-          $evidence = $env:NEON_EVIDENCE | ConvertFrom-Json
-          if ($evidence.source -cnotin @('NeonAPI','NeonConsole') -or $evidence.projectId -cne $env:NEON_PROJECT_ID -or $evidence.branchId -cne $env:NEON_BRANCH_ID -or $evidence.endpointId -cne $env:NEON_ENDPOINT_ID -or $evidence.databaseName -cne $env:NEON_DATABASE) { throw 'Neon provider evidence does not match the production target.' }
-          $evidencePath = Join-Path $env:RUNNER_TEMP 'neon-evidence.json'
-          [IO.File]::WriteAllText($evidencePath, ($evidence | ConvertTo-Json -Depth 4), [Text.UTF8Encoding]::new($false))
+          node scripts/release/verify-neon-target.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Live Neon production verification failed; no rollback package was published.' }
           $release = Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'rollback/release-manifest.json') | ConvertFrom-Json
-          ./scripts/azure-functions/publish-production.ps1 -SubscriptionId $env:AZURE_SUBSCRIPTION_ID -Commit ($env:SELECTED_TAG.TrimStart('v')) -NeonProjectId $env:NEON_PROJECT_ID -NeonBranchId $env:NEON_BRANCH_ID -NeonEndpointId $env:NEON_ENDPOINT_ID -DatabaseName $env:NEON_DATABASE -TargetEvidenceFile $evidencePath -AppName $env:AZURE_FUNCTION_APP_NAME -VaultName $env:AZURE_KEY_VAULT_NAME -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ResourceGroup $env:AZURE_RESOURCE_GROUP -PackageContainer $env:AZURE_PACKAGE_CONTAINER -DeploymentEvidenceFile $env:DEPLOYMENT_EVIDENCE -PackagePath (Join-Path $env:RUNNER_TEMP 'rollback/azure-functions.zip') -Rollback
+          ./scripts/azure-functions/publish-production.ps1 -SubscriptionId $env:AZURE_SUBSCRIPTION_ID -Commit ($env:SELECTED_TAG.TrimStart('v')) -NeonProjectId $env:NEON_PROJECT_ID -NeonBranchId $env:NEON_BRANCH_ID -NeonEndpointId $env:NEON_ENDPOINT_ID -DatabaseName $env:NEON_DATABASE -TargetEvidenceFile $env:NEON_EVIDENCE_FILE -AppName $env:AZURE_FUNCTION_APP_NAME -VaultName $env:AZURE_KEY_VAULT_NAME -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -KuduStateBlobName $env:AZURE_KUDU_STATE_BLOB -ResourceGroup $env:AZURE_RESOURCE_GROUP -PackageContainer $env:AZURE_PACKAGE_CONTAINER -DeploymentEvidenceFile $env:DEPLOYMENT_EVIDENCE -PackagePath (Join-Path $env:RUNNER_TEMP 'rollback/azure-functions.zip') -Rollback
           $result = Get-Content -Raw $env:DEPLOYMENT_EVIDENCE | ConvertFrom-Json
           foreach ($key in @('azureDeploymentId','apiPackageBlob','packageSha256')) { "$key=$($result.$key)" >> $env:GITHUB_OUTPUT }
       - name: Verify direct API, then promote published Vercel deployment

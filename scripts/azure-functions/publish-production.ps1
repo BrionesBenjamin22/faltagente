@@ -10,6 +10,7 @@ param(
   [Parameter(Mandatory)][string]$AppName,
   [Parameter(Mandatory)][string]$VaultName,
   [Parameter(Mandatory)][string]$StorageAccountName,
+  [Parameter(Mandatory)][string]$KuduStateBlobName,
   [string]$ResourceGroup = 'rg-desarrollo-cloud',
   [string]$PackageContainer = 'packages',
   [string]$DeploymentEvidenceFile,
@@ -38,13 +39,13 @@ $vault = Invoke-AzureJson @('keyvault', 'show', '--subscription', $SubscriptionI
 if ($vault.tags.environment -cne 'production') { throw 'The vault must be explicitly configured for production.' }
 $reference = Invoke-AzureJson @('functionapp', 'config', 'appsettings', 'list', '--subscription', $SubscriptionId, '-g', $ResourceGroup, '-n', $AppName, '--query', "[?name=='DATABASE_URL'].value | [0]")
 if ($reference -cne "@Microsoft.KeyVault(SecretUri=https://$VaultName.vault.azure.net/secrets/database-url/)") { throw 'Production database must use the approved Key Vault reference.' }
-$metadata = Invoke-AzureJson @('keyvault', 'secret', 'show', '--subscription', $SubscriptionId, '--vault-name', $VaultName, '--name', 'database-url', '--query', 'tags')
-Assert-DatabaseTargetMetadata $metadata 'production' $NeonBranchId $NeonEndpointId $DatabaseName
+$metadata = Read-KeyVaultSecretMetadata $SubscriptionId $VaultName 'database-url'
+Assert-DatabaseTargetMetadata $metadata.tags 'production' $NeonBranchId $NeonEndpointId $DatabaseName
 foreach ($policy in @('scm', 'ftp')) {
   $auth = Invoke-AzureJson @('rest', '--method', 'get', '--url', "https://management.azure.com$($app.id)/basicPublishingCredentialsPolicies/${policy}?api-version=2023-12-01")
   if ($auth.properties.allow -ne $false) { throw 'Basic publishing authentication must be disabled.' }
 }
-$deployment = Publish-ArmFunctionPackage $SubscriptionId $AppName $app.id $PackagePath $StorageAccountName $ResourceGroup $PackageContainer
+$deployment = Publish-ArmFunctionPackage $SubscriptionId $AppName $app.id $PackagePath $StorageAccountName $ResourceGroup $PackageContainer $KuduStateBlobName
 if ($null -eq $deployment -or $deployment.status -cne 'Succeeded' -or [string]::IsNullOrWhiteSpace($deployment.operationId)) { throw 'Azure deployment completion evidence is missing.' }
 Assert-ActiveProductionApp (ConvertTo-FunctionAppState (Invoke-AzureJson @('functionapp', 'show', '--subscription', $SubscriptionId, '-g', $ResourceGroup, '-n', $AppName)))
 if (-not [string]::IsNullOrWhiteSpace($DeploymentEvidenceFile)) {

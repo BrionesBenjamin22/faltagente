@@ -7,12 +7,15 @@ import { createHash } from 'node:crypto';
 import { verifyCiArtifact } from '../release/verify-ci-artifact.mjs';
 import { checkMigrationState } from '../release/check-migrations.mjs';
 import { smokeApi } from '../release/production-smoke.mjs';
-import { validateProductionPolicy } from '../release/production-policy.mjs';
+import { validateCiRun, validateProductionPolicy } from '../release/production-policy.mjs';
 import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { copyFileSync, existsSync } from 'node:fs';
 import { publishRelease } from '../release/publish-release.mjs';
 import { assertSameOriginApiRequests } from '../release/browser-smoke-contract.mjs';
+import { classifyProductionFailure } from '../release/production-recovery.mjs';
+import { verifyVercelDeployment } from '../release/verify-vercel-deployment.mjs';
+import { verifyNeonTarget } from '../release/verify-neon-target.mjs';
 
 test('artifact provenance matches the commit, CI run, and ZIP digest', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'falta-gente-release-artifact-'));
@@ -73,10 +76,92 @@ test('production environment policy accepts GitHub API branch_policies response 
   assert.throws(() => validateProductionPolicy({ deployment_branch_policy: null }, { branch_policies: [{ name: 'main' }] }), /restrict deployments/);
 });
 
+test('production candidate selection accepts only exact successful main CI push or dispatch runs', () => {
+  const base = { conclusion: 'success', headSha: 'a'.repeat(40), headBranch: 'main', workflowName: 'CI', event: 'push' };
+  assert.equal(validateCiRun(base, base.headSha), true);
+  assert.equal(validateCiRun({ ...base, event: 'workflow_dispatch' }, base.headSha), true);
+  for (const event of ['pull_request', 'pull_request_target', 'schedule', 'workflow_run']) {
+    assert.throws(() => validateCiRun({ ...base, event }, base.headSha), /non-PR run/);
+  }
+  assert.throws(() => validateCiRun({ ...base, headSha: 'b'.repeat(40) }, base.headSha), /exact main commit/);
+});
+
 test('browser smoke requires frontend same-origin API proxy and rejects direct cross-origin browser calls', () => {
   assert.doesNotThrow(() => assertSameOriginApiRequests(['https://app.example.test'], 'https://app.example.test'));
   assert.throws(() => assertSameOriginApiRequests([], 'https://app.example.test'), /same-origin/);
   assert.throws(() => assertSameOriginApiRequests(['https://api.example.test'], 'https://app.example.test'), /same-origin/);
+});
+
+test('production recovery classifies API, promotion, smoke, record, release and no-change failures', () => {
+  const baseline = { begin: 'success', previousVersion: 'v0.1.0' };
+  assert.deepEqual(classifyProductionFailure({ ...baseline, api: 'failure', promotion: 'skipped', release: 'skipped' }), { rollback: true, abort: false });
+  assert.deepEqual(classifyProductionFailure({ ...baseline, api: 'success', promotion: 'failure', release: 'skipped' }), { rollback: true, abort: false });
+  assert.deepEqual(classifyProductionFailure({ ...baseline, api: 'success', promotion: 'success', pending: 'failure', release: 'skipped' }), { rollback: true, abort: false }); // public smoke / pending-state CAS failure
+  assert.deepEqual(classifyProductionFailure({ ...baseline, api: 'success', promotion: 'success', pending: 'success', release: 'skipped' }), { rollback: false, abort: false }); // healthy rollout keeps release-pending for manifest/release retry
+  assert.deepEqual(classifyProductionFailure({ ...baseline, api: 'success', promotion: 'success', release: 'failure' }), { rollback: false, abort: false }); // healthy deployment; retry release only
+  assert.deepEqual(classifyProductionFailure({ ...baseline, api: 'skipped', promotion: 'skipped', release: 'skipped' }), { rollback: false, abort: true });
+  assert.deepEqual(classifyProductionFailure({ ...baseline, begin: 'failure', api: 'skipped', promotion: 'skipped', release: 'skipped' }), { rollback: false, abort: false });
+  assert.deepEqual(classifyProductionFailure({ ...baseline, api: 'failure', promotion: 'skipped', release: 'skipped', previousVersion: '' }), { rollback: false, abort: false });
+});
+
+test('release helper CLIs execute on Windows paths and fail closed on invalid invocations', () => {
+  const cases = [
+    ['scripts/release/production-smoke.mjs', 'complete HTTPS origin'],
+    ['scripts/release/verify-ci-artifact.mjs', 'full commit SHA and CI run ID'],
+    ['scripts/release/version.mjs', 'Usage: node scripts/release/version.mjs'],
+    ['scripts/release/release-notes.mjs', 'could not be generated'],
+    ['scripts/release/publish-release.mjs', 'Release tag, commit, repository, notes, and three assets are required'],
+  ];
+  for (const [script, expectedError] of cases) {
+    const result = spawnSync(process.execPath, [resolve(script)], {
+      cwd: resolve('.'), encoding: 'utf8', env: { ...process.env, SMOKE_API_ORIGIN: '', SMOKE_FRONTEND_ORIGIN: '', EXPECTED_COMMIT: '', EXPECTED_RUN_ID: '' },
+    });
+    assert.notEqual(result.status, 0, `${script} must reject invalid input`);
+    assert.match(result.stderr, new RegExp(expectedError.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), script);
+  }
+});
+
+test('Vercel staging requires exact commit, project, production target, and READY state', () => {
+  const deployment = { id: 'dpl_test', url: 'falta-gente.vercel.app', readyState: 'READY', target: 'production', project: { id: 'prj_test' }, meta: { githubCommitSha: 'a'.repeat(40) } };
+  assert.deepEqual(verifyVercelDeployment(deployment, { commit: 'a'.repeat(40), projectId: 'prj_test', expectedUrl: 'https://falta-gente.vercel.app' }), { id: 'dpl_test', url: 'https://falta-gente.vercel.app' });
+  const inspectHostname = { id: 'dpl_test', hostname: 'falta-gente.vercel.app', readyState: 'READY', target: 'production', project: { id: 'prj_test' }, gitSource: { sha: 'a'.repeat(40) } };
+  assert.deepEqual(verifyVercelDeployment(inspectHostname, { commit: 'a'.repeat(40), projectId: 'prj_test', expectedUrl: 'https://falta-gente.vercel.app' }), { id: 'dpl_test', url: 'https://falta-gente.vercel.app' });
+  assert.throws(() => verifyVercelDeployment({ ...inspectHostname, url: 'other.vercel.app' }, { commit: 'a'.repeat(40), projectId: 'prj_test', expectedUrl: 'https://falta-gente.vercel.app' }), /identity or URL/);
+  assert.throws(() => verifyVercelDeployment({ ...deployment, meta: {} }, { commit: 'a'.repeat(40), projectId: 'prj_test', expectedUrl: deployment.url }), /provenance/);
+  assert.throws(() => verifyVercelDeployment({ ...deployment, project: { id: 'other' } }, { commit: 'a'.repeat(40), projectId: 'prj_test', expectedUrl: deployment.url }), /another Vercel project/);
+  assert.throws(() => verifyVercelDeployment({ ...deployment, target: 'preview' }, { commit: 'a'.repeat(40), projectId: 'prj_test', expectedUrl: deployment.url }), /READY for production/);
+  assert.throws(() => verifyVercelDeployment({ ...deployment, readyState: 'BUILDING' }, { commit: 'a'.repeat(40), projectId: 'prj_test', expectedUrl: deployment.url }), /READY for production/);
+  assert.throws(() => verifyVercelDeployment(deployment, { commit: 'a'.repeat(40), projectId: 'prj_test', expectedUrl: 'https://other.vercel.app' }), /identity or URL/);
+});
+
+test('Neon target evidence is fetched fresh from the live read-only API and mismatches fail closed', async () => {
+  const calls = [];
+  const fixtures = {
+    '/projects/proj': { project: { id: 'proj' } },
+    '/projects/proj/branches/br-prod': { branch: { id: 'br-prod', project_id: 'proj' } },
+    '/projects/proj/endpoints': { endpoints: [{ id: 'ep-prod', branch_id: 'br-prod', host: 'ep-prod.c-2.sa-east-1.aws.neon.tech' }] },
+    '/projects/proj/branches/br-prod/databases': { databases: [{ name: 'neondb', branch_id: 'br-prod' }] },
+  };
+  const fetchImpl = async (url, init) => {
+    const path = new URL(url).pathname.replace('/api/v2', '');
+    calls.push({ path, method: init.method, auth: init.headers.authorization });
+    return { ok: Boolean(fixtures[path]), json: async () => fixtures[path] };
+  };
+  const evidence = await verifyNeonTarget({ apiKey: 'offline-test-key', projectId: 'proj', branchId: 'br-prod', endpointId: 'ep-prod', databaseName: 'neondb', fetchImpl, now: new Date('2026-12-01T12:00:00Z') });
+  assert.equal(evidence.hostname, 'ep-prod-pooler.c-2.sa-east-1.aws.neon.tech');
+  assert.equal(evidence.checkedAt, '2026-12-01T12:00:00.000Z');
+  assert.equal(calls.length, 4);
+  assert.ok(calls.every((call) => call.method === 'GET' && call.auth === 'Bearer offline-test-key'));
+  assert.ok(calls.every((call) => !/secret|password|connection_uri/.test(call.path)));
+  const mismatchedProjectFetch = async (url, init) => {
+    const path = new URL(url).pathname.replace('/api/v2', '').replace('/projects/wrong', '/projects/proj');
+    const fixture = fixtures[path];
+    return { ok: Boolean(fixture), json: async () => path === '/projects/proj' ? { project: { id: 'another-project' } } : fixture };
+  };
+  await assert.rejects(verifyNeonTarget({ apiKey: 'offline-test-key', projectId: 'wrong', branchId: 'br-prod', endpointId: 'ep-prod', databaseName: 'neondb', fetchImpl: mismatchedProjectFetch }), /does not match configured production/);
+  await assert.rejects(verifyNeonTarget({ apiKey: 'offline-test-key', projectId: 'proj', branchId: 'br-prod', endpointId: 'ep-wrong', databaseName: 'neondb', fetchImpl }), /does not match configured production/);
+  const failingFetch = async () => ({ ok: false, json: async () => ({ message: 'do not expose' }) });
+  await assert.rejects(verifyNeonTarget({ apiKey: 'offline-test-key', projectId: 'proj', branchId: 'br-prod', endpointId: 'ep-prod', databaseName: 'neondb', fetchImpl: failingFetch }), /request failed/);
 });
 
 test('migration CLI executes portably on Windows and fails closed when read-only DB config is absent', () => {

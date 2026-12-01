@@ -94,9 +94,9 @@ variable "github_cd_service_principal_object_id" {
 variable "github_cd_secret_scope_ids" {
   type        = list(string)
   default     = []
-  description = "Exact versionless Key Vault secret resource IDs for database-url and migration-check-database-url, limiting CI read access to those values."
+  description = "Exact versionless Key Vault secret resource ID for migration-check-database-url. The runtime database-url is metadata-only and never read by CD."
   validation {
-    condition     = length(var.github_cd_secret_scope_ids) == 0 || (length(var.github_cd_secret_scope_ids) == 2 && length(toset(var.github_cd_secret_scope_ids)) == 2)
-    error_message = "Provide exactly two distinct secret resource IDs: database-url and migration-check-database-url."
+    condition     = length(var.github_cd_secret_scope_ids) == 0 || (length(var.github_cd_secret_scope_ids) == 1 && length(toset(var.github_cd_secret_scope_ids)) == 1)
+    error_message = "Provide only the exact migration-check-database-url secret resource ID."
   }
 }

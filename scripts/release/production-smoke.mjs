@@ -1,3 +1,6 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
 const timeoutMs = 30_000;
 
 function httpsOrigin(value) {
@@ -47,7 +50,7 @@ export async function smokeApi({ baseUrl, frontendOrigin, fetchImpl = request })
   return { health: 'ok', catalogItems: catalogBody.items.length, anonymousSession: true, secureCsrfCookies: true, csrfRejected: true, originRejected: true };
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const result = await smokeApi({ baseUrl: process.env.SMOKE_API_ORIGIN, frontendOrigin: process.env.SMOKE_FRONTEND_ORIGIN });
     console.log(JSON.stringify(result));

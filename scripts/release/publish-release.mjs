@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 function gh(args, { allowFailure = false } = {}) {
   try { return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); }
@@ -70,9 +71,12 @@ export function publishRelease({ tag, commit, repository, assetPaths, notesPath,
   return { tag, commit, published: true };
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     const [tag, commit, repository, notesPath, ...assetPaths] = process.argv.slice(2);
+    if (!tag || !commit || !repository || !notesPath || assetPaths.length !== 3) {
+      throw new Error('Release tag, commit, repository, notes, and three assets are required.');
+    }
     const resolvedAssets = assetPaths.map((path) => resolve(path));
     publishRelease({ tag, commit, repository, notesPath: resolve(notesPath), assetPaths: resolvedAssets });
     console.log(`Release ${tag} is published with immutable assets.`);

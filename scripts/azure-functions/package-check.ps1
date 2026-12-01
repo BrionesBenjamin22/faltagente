@@ -12,7 +12,11 @@ try {
     if ($entry.Length -gt 0 -and $entry.Length -lt 4MB -and $entry.FullName -match '\.(json|js|mjs|cjs|ts|txt|ya?ml|sql|prisma|conf|config)$') {
       $reader = [IO.StreamReader]::new($entry.Open())
       try { $contents = $reader.ReadToEnd() } finally { $reader.Dispose() }
-      if ($contents -match $secretPattern) { throw 'Package contains content matching a credential or private-key pattern.' }
+      foreach ($match in [regex]::Matches($contents, $secretPattern)) {
+        # Prisma CLI embeds this exact documentation placeholder; all other matches remain blocked.
+        if ($entry.FullName -ceq 'node_modules/prisma/build/index.js' -and $match.Value -ceq 'postgresql://login:password@') { continue }
+        throw 'Package contains content matching a credential or private-key pattern.'
+      }
     }
   }
 }

@@ -176,6 +176,30 @@ function Assert-ProductionTarget {
   }
 }
 
+function Read-KeyVaultSecretMetadata {
+  param([Parameter(Mandatory)][string]$SubscriptionId, [Parameter(Mandatory)][string]$VaultName, [Parameter(Mandatory)][string]$SecretName)
+  $versions = Invoke-AzureJson @('keyvault','secret','list-versions','--subscription',$SubscriptionId,'--vault-name',$VaultName,'--name',$SecretName)
+  $ordered = foreach ($version in @($versions)) {
+    $created = $null
+    try {
+      $rawCreated = $version.attributes.created
+      if ($rawCreated -is [DateTimeOffset]) { $created = $rawCreated }
+      elseif ($rawCreated -is [DateTime]) { $created = [DateTimeOffset]$rawCreated }
+      elseif ($rawCreated -is [string] -and $rawCreated -match '^\d{4}-\d{2}-\d{2}T') { $created = [DateTimeOffset]::Parse($rawCreated, [Globalization.CultureInfo]::InvariantCulture) }
+      elseif ($rawCreated -is [byte] -or $rawCreated -is [int16] -or $rawCreated -is [int32] -or $rawCreated -is [int64]) { $created = [DateTimeOffset]::FromUnixTimeSeconds([long]$rawCreated) }
+      else { throw 'unsupported created type' }
+    } catch { throw "Key Vault version metadata has an invalid created time for $SecretName." }
+    [PSCustomObject]@{ Version=$version; Created=$created }
+  }
+  $latest = $ordered | Sort-Object Created -Descending | Select-Object -First 1
+  $valueProperty = if ($latest) { $latest.Version.PSObject.Properties['value'] } else { $null }
+  if (-not $latest -or $latest.Version.attributes.enabled -ne $true -or -not $latest.Version.id -or ($valueProperty -and $valueProperty.Value)) {
+    throw "The latest Key Vault version metadata is disabled, missing, or unexpectedly value-bearing for $SecretName."
+  }
+  $latest = $latest.Version
+  return $latest
+}
+
 function Assert-ActiveProductionApp {
   param($App)
   Assert-PublishFlexApp $App $true
@@ -257,9 +281,55 @@ function Assert-NonDestructiveTerraformPlan {
   }
 }
 
+function Read-ActiveKuduDeployment {
+  param([Parameter(Mandatory)][string]$StorageAccountName, [Parameter(Mandatory)][string]$PackageContainer,
+    [Parameter(Mandatory)][string]$KuduStateBlobName)
+  if ($KuduStateBlobName -notmatch '^kudu-state-[0-9a-f]{64}\.json$') { throw 'An explicit Kudu state blob name is required.' }
+  $path = Join-Path ([IO.Path]::GetTempPath()) ('falta-gente-kudu-state-' + [guid]::NewGuid().ToString('N') + '.json')
+  try {
+    $null = & az storage blob download --account-name $StorageAccountName --container-name $PackageContainer --name $KuduStateBlobName --auth-mode login --file $path --overwrite --no-progress --only-show-errors --output none 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Kudu state blob read failed.' }
+    try { $state = [IO.File]::ReadAllText($path) | ConvertFrom-Json }
+    catch { throw 'Kudu state metadata is invalid JSON.' }
+    $id = [string]$state.ActiveDeploymentId
+    if (-not $id -or $state.LatestDeploymentId -cne $id) { throw 'Kudu active and latest deployment identifiers do not match.' }
+    $recordProperty = $state.Deployments.PSObject.Properties[$id]
+    if (-not $recordProperty) { throw 'Kudu active deployment record is missing.' }
+    $record = $recordProperty.Value
+    if ($record.Id -cne $id -or $record.Status -ne 4 -or $record.Complete -ne $true) { throw 'Kudu active deployment is not complete and successful.' }
+    $packageUri = $null
+    if (-not [Uri]::TryCreate([string]$record.SourcePackageUri, [UriKind]::Absolute, [ref]$packageUri) -or
+      $packageUri.Host -cne "$StorageAccountName.blob.core.windows.net" -or $packageUri.Query.Length -lt 2 -or $packageUri.Fragment) {
+      throw 'Kudu source package metadata is not a private Azure package URI.'
+    }
+    $prefix = "/$PackageContainer/"
+    if (-not $packageUri.AbsolutePath.StartsWith($prefix, [StringComparison]::Ordinal)) { throw 'Kudu source package is outside the private package container.' }
+    $packageBlob = [Uri]::UnescapeDataString($packageUri.AbsolutePath.Substring($prefix.Length))
+    if (-not $packageBlob -or $packageBlob.Contains('/') -or $packageBlob -notmatch '^release-[0-9a-f]{32}\.zip$') { throw 'Kudu source package name is invalid.' }
+    $startTime = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse([string]$record.StartTime, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$startTime)) { throw 'Kudu active deployment start time is invalid.' }
+    return [PSCustomObject]@{ Id = $id; StartTime = $startTime; PackageBlob = $packageBlob }
+  } catch { throw 'Kudu deployment metadata could not be verified; response suppressed.' }
+  finally { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }
+}
+
+function Assert-NewActiveKuduDeployment {
+  param([Parameter(Mandatory)][string]$StorageAccountName, [Parameter(Mandatory)][string]$PackageContainer,
+    [Parameter(Mandatory)][string]$KuduStateBlobName, [Parameter(Mandatory)][string]$ExpectedPackageBlob,
+    [string]$PreviousDeploymentId, [Parameter(Mandatory)][DateTimeOffset]$PublishStartedAt)
+  $active = Read-ActiveKuduDeployment $StorageAccountName $PackageContainer $KuduStateBlobName
+  if ($active.Id -ceq $PreviousDeploymentId) { throw 'Kudu still reports the prior package as active.' }
+  if ($null -eq $active.StartTime -or $active.StartTime -lt $PublishStartedAt.AddSeconds(-5)) {
+    throw 'Kudu active package metadata does not prove a deployment completed for this publication.'
+  }
+  if ($active.PackageBlob -cne $ExpectedPackageBlob) { throw 'Kudu active deployment source package does not match the package just published.' }
+  return $active
+}
+
 function Publish-ArmFunctionPackage {
   param([string]$SubscriptionId, [string]$AppName, [string]$AppId, [string]$PackagePath,
-    [string]$StorageAccountName, [string]$ResourceGroup = 'rg-desarrollo-cloud', [string]$PackageContainer = 'packages')
+    [string]$StorageAccountName, [string]$ResourceGroup = 'rg-desarrollo-cloud', [string]$PackageContainer = 'packages',
+    [Parameter(Mandatory)][string]$KuduStateBlobName)
   # Caller verifies environment, database metadata and app state before this write.
   if ([string]::IsNullOrWhiteSpace($StorageAccountName)) {
     $suffix = $AppName.Substring($AppName.Length - 8)
@@ -280,11 +350,16 @@ function Publish-ArmFunctionPackage {
     $sas = Invoke-AzureJson @('storage','blob','generate-sas','--subscription',$SubscriptionId,'--account-name',$StorageAccountName,'--container-name',$PackageContainer,'--name',$blob,'--permissions','r','--expiry',$expiry,'--https-only','--auth-mode','login','--as-user')
     $token = (Invoke-AzureJson @('account','get-access-token','--subscription',$SubscriptionId,'--resource','https://management.azure.com')).accessToken
     if ([string]::IsNullOrWhiteSpace($sas) -or [string]::IsNullOrWhiteSpace($token)) { throw 'Unable to authenticate deployment.' }
+    $before = Read-ActiveKuduDeployment $StorageAccountName $PackageContainer $KuduStateBlobName
+    $publishStartedAt = [DateTimeOffset]::UtcNow
     $body = @{ properties = @{ packageUri = "https://$StorageAccountName.blob.core.windows.net/$PackageContainer/${blob}?$sas"; type = 'zip'; restart = $true } } | ConvertTo-Json -Compress
     $uri = "https://management.azure.com${AppId}/extensions/onedeploy?api-version=2023-12-01"
     try { $response = Invoke-WebRequest -Method Put -Uri $uri -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body $body -UseBasicParsing }
     catch { throw 'ARM deployment request failed; response suppressed to protect credentials.' }
-    if ($response.StatusCode -in @(200, 201)) { return [PSCustomObject]@{ operationId = $blob; packageBlob = $blob; status = 'Succeeded' } }
+    if ($response.StatusCode -in @(200, 201)) {
+      $active = Assert-NewActiveKuduDeployment $StorageAccountName $PackageContainer $KuduStateBlobName $blob $before.Id $publishStartedAt
+      return [PSCustomObject]@{ operationId = $active.Id; packageBlob = $blob; status = 'Succeeded' }
+    }
     if ($response.StatusCode -ne 202) { throw 'ARM deployment was not accepted.' }
     $pollUrl = $response.Headers['Azure-AsyncOperation']
     if (-not $pollUrl) { $pollUrl = $response.Headers['Location'] }
@@ -299,7 +374,10 @@ function Publish-ArmFunctionPackage {
       $state = $operation.status
       if (-not $state) { $state = $operation.properties.provisioningState }
       if ($state -in @('Failed', 'Canceled', 'Cancelled')) { throw 'ARM package deployment failed; inspect the operation in Azure.' }
-      if ($state -eq 'Succeeded') { return [PSCustomObject]@{ operationId = $pollUrl; packageBlob = $blob; status = 'Succeeded' } }
+      if ($state -eq 'Succeeded') {
+        $active = Assert-NewActiveKuduDeployment $StorageAccountName $PackageContainer $KuduStateBlobName $blob $before.Id $publishStartedAt
+        return [PSCustomObject]@{ operationId = $active.Id; packageBlob = $blob; status = 'Succeeded' }
+      }
       if ([DateTimeOffset]::UtcNow -ge $deadline) { throw 'ARM package deployment completion timed out.' }
     } while ($true)
   }

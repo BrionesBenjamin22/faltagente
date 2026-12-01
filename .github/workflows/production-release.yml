@@ -15,11 +15,6 @@ on:
         description: Full main commit SHA validated by that CI run
         required: true
         type: string
-      initial_release:
-        description: Publish the validated production baseline v0.1.0
-        required: false
-        default: false
-        type: boolean
       retry_release:
         description: Retry only release publication after a healthy rollout
         required: false
@@ -47,7 +42,6 @@ jobs:
       run_id: ${{ steps.context.outputs.run_id }}
       version: ${{ steps.version.outputs.version }}
       base_tag: ${{ steps.version.outputs.base_tag }}
-      initial_release: ${{ steps.version.outputs.initial_release }}
       retry_only: ${{ steps.version.outputs.retry_only }}
     steps:
       - name: Select CI run and candidate
@@ -71,21 +65,27 @@ jobs:
           fi
           [[ "$run_id" =~ ^[0-9]+$ && "$commit" =~ ^[0-9a-f]{40}$ ]]
           run_json="$(gh run view "$run_id" --repo "$REPOSITORY" --json conclusion,headSha,headBranch,event,workflowName)"
-          node -e 'const r=JSON.parse(process.argv[1]); if(r.conclusion!=="success"||r.headSha!==process.argv[2]||r.headBranch!=="main"||r.workflowName!=="CI") process.exit(1)' "$run_json" "$commit"
+          node --input-type=module -e 'import { validateCiRun } from "./scripts/release/production-policy.mjs"; validateCiRun(JSON.parse(process.argv[1]), process.argv[2])' "$run_json" "$commit"
           if [[ "$RETRY_RELEASE" != true ]]; then
             latest_main="$(gh api "repos/$REPOSITORY/commits/main" --jq .sha)"
             [[ "$latest_main" == "$commit" ]] || { echo 'Candidate is no longer the latest main commit.' >&2; exit 1; }
           fi
           [[ "$IMMUTABLE_RELEASES_ENABLED" == true ]] || { echo 'Enable immutable GitHub releases before activating CD.' >&2; exit 1; }
-          environment="$(gh api "repos/$REPOSITORY/environments/production")"
-          policies="$(gh api "repos/$REPOSITORY/environments/production/deployment-branch-policies")"
-          node scripts/release/production-policy.mjs "$environment" "$policies"
           printf 'commit=%s\nrun_id=%s\n' "$commit" "$run_id" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           ref: ${{ steps.context.outputs.commit }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Verify production environment is restricted to main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          environment="$(gh api "repos/$REPOSITORY/environments/production")"
+          policies="$(gh api "repos/$REPOSITORY/environments/production/deployment-branch-policies")"
+          node scripts/release/production-policy.mjs "$environment" "$policies"
       - name: Verify CI package provenance and digest
         uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
         with:
@@ -107,26 +107,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          INITIAL_RELEASE: ${{ inputs.initial_release }}
           RETRY_RELEASE: ${{ inputs.retry_release }}
           CANDIDATE: ${{ steps.context.outputs.commit }}
         run: |
           set -euo pipefail
           if [[ "$RETRY_RELEASE" == true ]]; then
-            [[ "$INITIAL_RELEASE" != true ]] || { echo 'Retry and initial release modes cannot be combined.' >&2; exit 1; }
-            version=''; base_tag=''; initial='false'; retry='true'
-          elif [[ "$INITIAL_RELEASE" == true ]]; then
-            [[ "$CANDIDATE" == "$(git rev-parse 8d54c77)" ]] || { echo 'The baseline v0.1.0 must target commit 8d54c77.' >&2; exit 1; }
-            version='v0.1.0'; base_tag=''; initial='true'; retry='false'
+            version=''; base_tag=''; retry='true'
           else
             gh auth setup-git
             base_tag="$(gh release list --repo "$REPOSITORY" --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName' | head -n1)"
             [[ "$base_tag" =~ ^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'A published SemVer release is required before automatic releases.' >&2; exit 1; }
             git fetch --no-tags origin "refs/tags/$base_tag:refs/tags/$base_tag"
             version="v$(node scripts/release/version.mjs "$base_tag" "$CANDIDATE")"
-            initial='false'; retry='false'
+            retry='false'
           fi
-          printf 'version=%s\nbase_tag=%s\ninitial_release=%s\nretry_only=%s\n' "$version" "$base_tag" "$initial" "$retry" >> "$GITHUB_OUTPUT"
+          printf 'version=%s\nbase_tag=%s\nretry_only=%s\n' "$version" "$base_tag" "$retry" >> "$GITHUB_OUTPUT"
 
   deploy:
     needs: prepare
@@ -142,7 +137,6 @@ jobs:
       ci_run_id: ${{ needs.prepare.outputs.run_id }}
       version: ${{ needs.prepare.outputs.version }}
       base_tag: ${{ needs.prepare.outputs.base_tag }}
-      initial_release: ${{ needs.prepare.outputs.initial_release == 'true' }}
     secrets: inherit
 
   retry_release:
@@ -159,5 +153,4 @@ jobs:
       ci_run_id: ${{ needs.prepare.outputs.run_id }}
       version: ''
       base_tag: ''
-      initial_release: false
     secrets: inherit

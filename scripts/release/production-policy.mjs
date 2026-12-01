@@ -12,6 +12,13 @@ export function validateProductionPolicy(environment, policyResponse) {
   return true;
 }
 
+export function validateCiRun(run, commit) {
+  if (!run || run.conclusion !== 'success' || run.headSha !== commit || run.headBranch !== 'main' || run.workflowName !== 'CI' || !['push', 'workflow_dispatch'].includes(run.event)) {
+    throw new Error('CI run must be a successful non-PR run for the exact main commit.');
+  }
+  return true;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   try {
     validateProductionPolicy(JSON.parse(process.argv[2] ?? ''), JSON.parse(process.argv[3] ?? ''));

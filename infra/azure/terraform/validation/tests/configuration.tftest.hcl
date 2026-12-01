@@ -214,13 +214,22 @@ run "production_disabled_preserves_resource_identity" {
 
 run "github_cd_oidc_identity_has_scoped_roles" {
   command = plan
+  override_resource {
+    target          = azurerm_storage_account.runtime
+    override_during = plan
+    values          = { id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-desarrollo-cloud/providers/Microsoft.Storage/storageAccounts/example" }
+  }
+  override_resource {
+    target          = azurerm_storage_container.packages
+    override_during = plan
+    values          = { resource_manager_id = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-desarrollo-cloud/providers/Microsoft.Storage/storageAccounts/example/blobServices/default/containers/packages" }
+  }
   variables {
     subscription_id                       = "b138db92-852c-441e-b490-7166d40a191a"
     frontend_origin                       = "https://falta-gente-web.vercel.app"
     deployment_environment                = "production"
     github_cd_service_principal_object_id = "00000000-0000-0000-0000-000000000099"
     github_cd_secret_scope_ids = [
-      "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-desarrollo-cloud/providers/Microsoft.KeyVault/vaults/fg-val-kv-example/secrets/database-url",
       "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-desarrollo-cloud/providers/Microsoft.KeyVault/vaults/fg-val-kv-example/secrets/migration-check-database-url",
     ]
     production_target = {
@@ -232,15 +241,23 @@ run "github_cd_oidc_identity_has_scoped_roles" {
   }
   assert {
     condition = toset([for assignment in azurerm_role_assignment.github_cd : assignment.role_definition_name]) == toset([
-      "Website Contributor", "Storage Blob Data Contributor", "Monitoring Reader", "Key Vault Secrets User"
+      "Website Contributor", "Storage Blob Data Contributor", "Storage Blob Delegator", "Reader", "Key Vault Reader", "Monitoring Reader", "Key Vault Secrets User"
     ])
-    error_message = "The OIDC identity must be limited to the active Function App, package storage, monitoring, and the two scoped secret resources."
+    error_message = "The OIDC identity must be limited to the Function App, package upload and metadata, metadata-only Key Vault read, monitoring, and the migration secret value."
   }
   assert {
-    condition = length(azurerm_role_assignment.github_cd) == 5 && alltrue([
+    condition = length(azurerm_role_assignment.github_cd) == 8 && alltrue([
       for assignment in azurerm_role_assignment.github_cd : assignment.principal_id == "00000000-0000-0000-0000-000000000099"
     ])
     error_message = "Every least-privilege CD role assignment must target the dedicated service principal."
+  }
+  assert {
+    condition     = azurerm_role_assignment.github_cd["key-vault-secret-metadata-reader"].scope == azurerm_key_vault.runtime.id && azurerm_role_assignment.github_cd["key-vault-secret-metadata-reader"].role_definition_name == "Key Vault Reader" && azurerm_role_assignment.github_cd["migration-secret-0"].scope == "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-desarrollo-cloud/providers/Microsoft.KeyVault/vaults/fg-val-kv-example/secrets/migration-check-database-url"
+    error_message = "Runtime database secret metadata stays value-free, and the only secret value scope is the explicit migration checker credential."
+  }
+  assert {
+    condition     = azurerm_role_assignment.github_cd["package-storage"].scope == "${azurerm_storage_account.runtime.id}/blobServices/default/containers/packages" && azurerm_role_assignment.github_cd["package-storage-delegator"].scope == azurerm_storage_account.runtime.id && azurerm_role_assignment.github_cd["package-storage-delegator"].role_definition_name == "Storage Blob Delegator"
+    error_message = "Package write/read is restricted to the private packages container and user-delegation SAS permission is scoped to the storage account."
   }
 }
 

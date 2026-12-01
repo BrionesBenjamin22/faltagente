@@ -32,8 +32,28 @@ locals {
       },
       {
         key   = "package-storage"
-        scope = azurerm_storage_account.runtime.id
+        scope = "${azurerm_storage_account.runtime.id}/blobServices/default/containers/packages"
         role  = "Storage Blob Data Contributor"
+      },
+      {
+        key   = "package-storage-delegator"
+        scope = azurerm_storage_account.runtime.id
+        role  = "Storage Blob Delegator"
+      },
+      {
+        key   = "package-storage-reader"
+        scope = azurerm_storage_account.runtime.id
+        role  = "Reader"
+      },
+      {
+        key   = "key-vault-resource-reader"
+        scope = azurerm_key_vault.runtime.id
+        role  = "Reader"
+      },
+      {
+        key   = "key-vault-secret-metadata-reader"
+        scope = azurerm_key_vault.runtime.id
+        role  = "Key Vault Reader"
       },
       {
         key   = "monitoring"
@@ -42,7 +62,7 @@ locals {
       },
     ],
     [for index, scope in var.github_cd_secret_scope_ids : {
-      key   = "secret-${index}"
+      key   = "migration-secret-${index}"
       scope = scope
       role  = "Key Vault Secrets User"
     }]
@@ -54,12 +74,11 @@ resource "terraform_data" "github_cd_scope_guard" {
   lifecycle {
     precondition {
       condition = var.github_cd_service_principal_object_id == null ? length(var.github_cd_secret_scope_ids) == 0 : (
-        var.deployment_environment == "production" && length(var.github_cd_secret_scope_ids) == 2 &&
+        var.deployment_environment == "production" && length(var.github_cd_secret_scope_ids) == 1 &&
         alltrue([for scope in var.github_cd_secret_scope_ids : startswith(scope, "${azurerm_key_vault.runtime.id}/secrets/")]) &&
-        contains([for scope in var.github_cd_secret_scope_ids : basename(scope)], "database-url") &&
-        contains([for scope in var.github_cd_secret_scope_ids : basename(scope)], "migration-check-database-url")
+        try(basename(var.github_cd_secret_scope_ids[0]), "") == "migration-check-database-url"
       )
-      error_message = "CD identity is production-only and must read exactly the two approved Key Vault secrets at secret scope."
+      error_message = "CD identity is production-only and may read only the dedicated migration-check-database-url value at its exact secret scope."
     }
   }
 }

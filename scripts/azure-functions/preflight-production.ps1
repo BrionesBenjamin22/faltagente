@@ -6,6 +6,7 @@ param(
   [Parameter(Mandatory)][string]$VaultName,
   [Parameter(Mandatory)][string]$StorageAccountName,
   [Parameter(Mandatory)][string]$PackageContainer,
+  [Parameter(Mandatory)][string]$KuduStateBlobName,
   [Parameter(Mandatory)][string]$NeonBranchId,
   [Parameter(Mandatory)][string]$NeonEndpointId,
   [Parameter(Mandatory)][string]$DatabaseName,
@@ -14,7 +15,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'deployment-common.ps1')
 Assert-ProductionTarget $SubscriptionId $AppName $VaultName
-if ($ResourceGroup -notmatch '^[A-Za-z0-9._()-]{1,90}$' -or $MigrationSecretName -notmatch '^[A-Za-z0-9-]{1,127}$') { throw 'Production resource group or migration secret name is invalid.' }
+if ($ResourceGroup -notmatch '^[A-Za-z0-9._()-]{1,90}$' -or $MigrationSecretName -notmatch '^[A-Za-z0-9-]{1,127}$' -or $KuduStateBlobName -notmatch '^kudu-state-[0-9a-f]{64}\.json$') { throw 'Production resource group, migration secret or Kudu state blob configuration is invalid.' }
 Assert-NeonTarget $NeonBranchId $NeonEndpointId $DatabaseName
 $account = Invoke-AzureJson @('account','show','--subscription',$SubscriptionId)
 if ($account.id -cne $SubscriptionId -or $account.state -cne 'Enabled') { throw 'Azure CLI is not authenticated to the selected enabled production subscription.' }
@@ -26,10 +27,10 @@ $vault = Invoke-AzureJson @('keyvault','show','--subscription',$SubscriptionId,'
 if ($vault.tags.environment -cne 'production' -or $vault.tags.product -cne 'falta-gente') { throw 'Target Key Vault is not tagged for Falta Gente production.' }
 $reference = Invoke-AzureJson @('functionapp','config','appsettings','list','--subscription',$SubscriptionId,'-g',$ResourceGroup,'-n',$AppName,'--query',"[?name=='DATABASE_URL'].value | [0]")
 if ($reference -cne "@Microsoft.KeyVault(SecretUri=https://$VaultName.vault.azure.net/secrets/database-url/)") { throw 'Function App database setting does not reference the configured Key Vault.' }
-$metadata = Invoke-AzureJson @('keyvault','secret','show','--subscription',$SubscriptionId,'--vault-name',$VaultName,'--name','database-url','--query','tags')
-Assert-DatabaseTargetMetadata $metadata 'production' $NeonBranchId $NeonEndpointId $DatabaseName
-$migrationSecret = Invoke-AzureJson @('keyvault','secret','show','--subscription',$SubscriptionId,'--vault-name',$VaultName,'--name',$MigrationSecretName,'--query','id')
-if (-not $migrationSecret -or $migrationSecret -notmatch ("/secrets/" + [regex]::Escape($MigrationSecretName) + '(/|$)')) { throw 'The dedicated read-only migration credential is missing from Key Vault.' }
+$metadata = Read-KeyVaultSecretMetadata $SubscriptionId $VaultName 'database-url'
+Assert-DatabaseTargetMetadata $metadata.tags 'production' $NeonBranchId $NeonEndpointId $DatabaseName
+$migrationSecret = Read-KeyVaultSecretMetadata $SubscriptionId $VaultName $MigrationSecretName
+if (-not $migrationSecret.id -or $migrationSecret.id -notmatch ("/secrets/" + [regex]::Escape($MigrationSecretName) + '(/|$)')) { throw 'The dedicated read-only migration credential is missing from Key Vault.' }
 $storage = Invoke-AzureJson @('storage','account','show','--subscription',$SubscriptionId,'-g',$ResourceGroup,'-n',$StorageAccountName)
 if ($storage.tags.environment -cne 'production' -or $storage.tags.product -cne 'falta-gente') { throw 'Package storage is not tagged for Falta Gente production.' }
 $container = Invoke-AzureJson @('storage','container','show','--subscription',$SubscriptionId,'--account-name',$StorageAccountName,'--name',$PackageContainer,'--auth-mode','login')

@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const semverPattern = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
@@ -39,7 +41,7 @@ export function calculateVersionFromGit(baseRef, targetRef = 'HEAD', cwd = proce
   return calculateNextVersion(baseRef, commitsSince(baseRef, targetRef, cwd));
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const [, , baseRef, targetRef = 'HEAD'] = process.argv;
   if (!baseRef) {
     console.error('Usage: node scripts/release/version.mjs <latest-published-tag> [target-commit]');
