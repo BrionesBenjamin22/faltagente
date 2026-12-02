@@ -6,8 +6,10 @@ function Assert-Throws([scriptblock]$Action, [string]$Label) {
 }
 $subscription = '11111111-1111-1111-1111-111111111111'
 Assert-ProductionTarget $subscription 'falta-gente-val-88b74fe6' 'fg-val-kv-88b74fe6'
-Assert-Throws { Assert-ProductionTarget $subscription 'falta-gente-val-abcd1234' 'fg-val-kv-abcd1234' } 'unapproved production resources'
+Assert-Throws { Assert-ProductionTarget $subscription 'production' 'fg-val-kv-abcd1234' } 'invalid app name'
 Assert-Throws { Assert-ProductionTarget 'invalid' 'falta-gente-val-88b74fe6' 'fg-val-kv-88b74fe6' } 'implicit subscription'
+Assert-ActiveProductionApp ([PSCustomObject]@{ enabled = $true; kind = 'functionapp,linux'; sku = 'FlexConsumption' })
+Assert-Throws { Assert-ActiveProductionApp ([PSCustomObject]@{ enabled = $false; kind = 'functionapp,linux'; sku = 'FlexConsumption' }) } 'production app must be active'
 $metadata = [PSCustomObject]@{ environment = 'production'; 'neon-branch' = 'br-production'; 'neon-endpoint' = 'ep-production'; 'neon-database' = 'neondb' }
 Assert-DatabaseTargetMetadata $metadata 'production' 'br-production' 'ep-production' 'neondb'
 Assert-Throws { Assert-DatabaseTargetMetadata $metadata 'production' 'br-isolated' 'ep-production' 'neondb' } 'mismatched branch'
@@ -41,26 +43,67 @@ function az { $global:LASTEXITCODE = 0; '{"environment":"production"}' }
 try { Assert-Throws { Assert-ValidationRuntimeMetadata $subscription 'falta-gente-val-88b74fe6' } 'validation publication into promoted production app' }
 finally { Remove-Item Function:az }
 
+$originalInsightsInvoker = (Get-Item Function:Invoke-AzureJson).ScriptBlock
+$script:insightsCalls = @()
+function Invoke-AzureJson {
+  param([string[]]$Arguments)
+  $script:insightsCalls += ,$Arguments
+  if ($Arguments[0] -eq 'resource') { return '11111111-1111-1111-1111-111111111111' }
+  return [PSCustomObject]@{ tables = @() }
+}
+try {
+  $null = Invoke-ApplicationInsightsQuery 'insights-name' 'resource-group' $subscription "traces | where timestamp > ago(5m) and message == 'ok'"
+  if ($script:insightsCalls.Count -ne 2 -or $script:insightsCalls[0] -notcontains '--resource-group' -or $script:insightsCalls[0] -notcontains 'resource-group' -or $script:insightsCalls[0] -notcontains '--subscription' -or $script:insightsCalls[0] -notcontains $subscription -or $script:insightsCalls[1] -notcontains 'https://api.applicationinsights.io') { throw 'Application Insights query target was not scoped correctly.' }
+  if ($script:insightsCalls[1] -notcontains 'get' -or $script:insightsCalls[1] -notcontains 'https://api.applicationinsights.io/v1/apps/11111111-1111-1111-1111-111111111111/query?query=traces%20%7C%20where%20timestamp%20%3E%20ago%285m%29%20and%20message%20%3D%3D%20%27ok%27') { throw 'Application Insights query must use the encoded GET URL.' }
+} finally { Set-Item Function:Invoke-AzureJson $originalInsightsInvoker }
+
 $sandbox = Join-Path ([IO.Path]::GetTempPath()) ('falta-gente-production-test-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $sandbox | Out-Null
 try {
   $evidencePath = Join-Path $sandbox 'neon.json'
   $now = [DateTimeOffset]::Parse('2026-11-30T12:00:00Z')
-  $evidence = @{ source = 'NeonAPI'; projectId = 'project-example'; branchId = 'br-production'; endpointId = 'ep-production'; databaseName = 'neondb'; hostname = 'ep-production-pooler.us-east-2.aws.neon.tech'; checkedAt = '2026-11-30T11:00:00Z' }
+  $validCheckedAt = $now.AddHours(-1).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
+  $evidence = @{ source = 'NeonAPI'; projectId = 'project-example'; branchId = 'br-production'; endpointId = 'ep-production'; databaseName = 'neondb'; hostname = 'ep-production-pooler.us-east-2.aws.neon.tech'; checkedAt = $validCheckedAt }
   function Save-Evidence { [IO.File]::WriteAllText($evidencePath, ($evidence | ConvertTo-Json)) }
   Save-Evidence
   $null = Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now
+  $evidence.checkedAt = $now.AddHours(-24).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture); Save-Evidence
+  $null = Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now
+  $evidence.checkedAt = $now.AddHours(-24).AddSeconds(-1).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture); Save-Evidence
+  Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'provider evidence older than 24 hours'
+  $evidence.checkedAt = $now.AddMinutes(2).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture); Save-Evidence
+  $null = Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now
+  $evidence.checkedAt = $now.AddMinutes(2).AddSeconds(1).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture); Save-Evidence
+  Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'provider evidence more than two minutes in future'
+  $evidence.checkedAt = $now.AddHours(-1).ToString('yyyy-MM-ddTHH:mm:sszzz', [Globalization.CultureInfo]::InvariantCulture); Save-Evidence
+  Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'provider evidence timestamp must end in Z'
+  $evidence.checkedAt = $validCheckedAt; Save-Evidence
   Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-floral-brook-b6s0r9fg' 'ep-production' 'neondb' 'project-example' $now } 'known validation branch cannot become production'
   Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-raspy-dew-b664weuy' 'neondb' 'project-example' $now } 'known validation endpoint cannot become production'
   Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-other' $now } 'provider evidence project mismatch'
   $evidence.endpointId = 'ep-isolated'; Save-Evidence
   Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'provider evidence endpoint mismatch'
-  $evidence.endpointId = 'ep-production'; $evidence.checkedAt = '2026-11-28T11:00:00Z'; Save-Evidence
+  $evidence.endpointId = 'ep-production'; $evidence.checkedAt = $now.AddHours(-25).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture); Save-Evidence
   Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'stale provider evidence'
-  $evidence.checkedAt = '2026-11-30T12:03:00Z'; Save-Evidence
+  $evidence.checkedAt = $now.AddMinutes(3).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture); Save-Evidence
   Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'future provider evidence'
-  $evidence.checkedAt = '2026-11-30T11:00:00Z'; $evidence.source = 'KeyVaultTags'; Save-Evidence
+  $evidence.checkedAt = $now.AddHours(-1).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture); $evidence.source = 'KeyVaultTags'; Save-Evidence
   Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'self-written tags are not provider evidence'
+
+  $originalMetadataReader = (Get-Item Function:Invoke-AzureJson).ScriptBlock
+  $script:metadataVersions = @(
+    [PSCustomObject]@{ id='https://vault/secrets/database-url/v1'; tags=[PSCustomObject]@{ environment='production'; 'neon-branch'='br-production'; 'neon-endpoint'='ep-production'; 'neon-database'='neondb' }; attributes=@{ enabled=$true; created=1796032800L } },
+    [PSCustomObject]@{ id='https://vault/secrets/database-url/v2'; tags=[PSCustomObject]@{ environment='production'; 'neon-branch'='br-production'; 'neon-endpoint'='ep-production'; 'neon-database'='neondb' }; attributes=@{ enabled=$true; created='2026-11-30T20:00:00Z' } }
+  )
+  $script:metadataReadCommand = $null
+  function Invoke-AzureJson { param([string[]]$Arguments); $script:metadataReadCommand = $Arguments; if ($Arguments -contains 'show') { throw 'secret value read is forbidden in this test' }; if ($Arguments -notcontains 'list-versions') { throw 'metadata reader must list version metadata' }; return $script:metadataVersions }
+  try {
+    $latest = Read-KeyVaultSecretMetadata $subscription 'vault' 'database-url'
+    if ($latest.id -notlike '*/v2' -or $latest.PSObject.Properties['value'] -or $script:metadataReadCommand -contains 'show') { throw 'Database metadata reader returned a value or did not select the latest metadata version.' }
+    Assert-DatabaseTargetMetadata $latest.tags 'production' 'br-production' 'ep-production' 'neondb'
+    $script:metadataVersions[1].attributes.enabled = $false
+    Assert-Throws { Read-KeyVaultSecretMetadata $subscription 'vault' 'database-url' } 'latest Key Vault version metadata is disabled' 'disabled newest secret version'
+  } finally { Set-Item Function:Invoke-AzureJson $originalMetadataReader }
 
   Add-Type -AssemblyName System.IO.Compression.FileSystem
   Add-Type -AssemblyName System.IO.Compression
@@ -81,6 +124,28 @@ try {
   $script:legacyDeleted = $false
   $script:deploymentUri = $null
   $script:failHttp = $false
+  $script:kuduReadCount = 0
+  $script:responseStatus = 202
+  $script:keepPriorActive = $false
+  $script:invalidActiveMetadata = $false
+  $script:requestedPackageUri = $null
+  $kuduStateBlob = 'kudu-state-' + ('a' * 64) + '.json'
+  function Start-Sleep { param([int]$Seconds) }
+  function az {
+    $Arguments = $args
+    if ($Arguments -notcontains 'download' -or $Arguments -notcontains $kuduStateBlob -or $Arguments -notcontains '--no-progress') { $global:LASTEXITCODE = 1; return }
+    $file = $Arguments[[Array]::IndexOf($Arguments, '--file') + 1]
+    $script:kuduReadCount++
+    $id = if ($script:kuduReadCount -eq 1 -or $script:keepPriorActive) { 'old-deployment' } else { 'new-deployment' }
+    $source = if ($id -eq 'old-deployment') { 'https://faltagenteval88b74fe6.blob.core.windows.net/packages/release-' + ('a' * 32) + '.zip?offline-sensitive-sas' } else { $script:requestedPackageUri }
+    if ($script:invalidActiveMetadata) { $id = 'new-deployment' }
+    $status = if ($script:invalidActiveMetadata) { 3 } else { 4 }
+    $complete = -not $script:invalidActiveMetadata
+    $record = @{ Id=$id; Status=$status; Complete=$complete; StartTime=[DateTimeOffset]::UtcNow.ToString('o'); SourcePackageUri=$source; UploadedPackageName="$id.zip" }
+    $state = @{ ActiveDeploymentId=$id; LatestDeploymentId=$id; Deployments=@{ $id=$record } }
+    [IO.File]::WriteAllText($file, ($state | ConvertTo-Json -Depth 8 -Compress))
+    $global:LASTEXITCODE = 0
+  }
   function Invoke-AzureJson {
     param([string[]]$Arguments)
     if ($Arguments -contains '[].name') { return @('AzureWebJobsStorage', 'AzureWebJobsStorage__credential') }
@@ -99,22 +164,41 @@ try {
   function Invoke-WebRequest {
     param($Method, $Uri, $Headers, $ContentType, $Body, [switch]$UseBasicParsing)
     if ($script:failHttp) { throw 'offline-sensitive-provider-body' }
+    if ($Method -eq 'Get') { return [PSCustomObject]@{ Content = '{"status":"Succeeded"}' } }
     $script:deploymentUri = $Uri
     if ($Headers.Authorization -cne 'Bearer offline-sensitive-token') { throw 'Missing in-memory ARM authorization.' }
     $payload = $Body | ConvertFrom-Json
     if ($payload.properties.type -cne 'zip' -or $payload.properties.packageUri -notlike 'https://faltagenteval88b74fe6.blob.core.windows.net/packages/release-*.zip?offline-sensitive-sas') { throw 'Unexpected private package destination.' }
-    return [PSCustomObject]@{ StatusCode = 202 }
+    $script:requestedPackageUri = $payload.properties.packageUri
+    if ($script:responseStatus -eq 202) { return [PSCustomObject]@{ StatusCode = 202; Headers = @{ 'Azure-AsyncOperation' = 'https://management.azure.com/status/offline' } } }
+    return [PSCustomObject]@{ StatusCode = $script:responseStatus; Headers = @{} }
   }
   try {
     $appId = '/subscriptions/' + $subscription + '/resourceGroups/rg-desarrollo-cloud/providers/Microsoft.Web/sites/falta-gente-val-88b74fe6'
-    $output = Publish-ArmFunctionPackage $subscription 'falta-gente-val-88b74fe6' $appId $package
+    $output = Publish-ArmFunctionPackage $subscription 'falta-gente-val-88b74fe6' $appId $package 'faltagenteval88b74fe6' 'rg-desarrollo-cloud' 'packages' $kuduStateBlob
     if (-not $script:legacyDeleted -or $script:deploymentUri -cne "https://management.azure.com${appId}/extensions/onedeploy?api-version=2023-12-01" -or $output -like '*sensitive*') { throw 'ARM publication did not preserve managed identity or redaction.' }
+    foreach ($code in @(200, 201)) {
+      $script:responseStatus = $code; $script:kuduReadCount = 0; $script:keepPriorActive = $false
+      $accepted = Publish-ArmFunctionPackage $subscription 'falta-gente-val-88b74fe6' $appId $package 'faltagenteval88b74fe6' 'rg-desarrollo-cloud' 'packages' $kuduStateBlob
+      if ($accepted.status -cne 'Succeeded' -or $accepted.operationId -cne 'new-deployment') { throw "HTTP $code was accepted without confirming new active deployment metadata." }
+    }
+    $script:responseStatus = 200; $script:kuduReadCount = 0; $script:keepPriorActive = $true
+    $rejectedActive = $false
+    try { Publish-ArmFunctionPackage $subscription 'falta-gente-val-88b74fe6' $appId $package 'faltagenteval88b74fe6' 'rg-desarrollo-cloud' 'packages' $kuduStateBlob | Out-Null } catch { $rejectedActive = $true }
+    if (-not $rejectedActive) { throw 'An HTTP success that left the prior Kudu deployment active was accepted.' }
+    $script:keepPriorActive = $false; $script:invalidActiveMetadata = $true; $script:kuduReadCount = 0
+    $rejectedIncomplete = $false
+    try { Publish-ArmFunctionPackage $subscription 'falta-gente-val-88b74fe6' $appId $package 'faltagenteval88b74fe6' 'rg-desarrollo-cloud' 'packages' $kuduStateBlob | Out-Null } catch { $rejectedIncomplete = $true }
+    if (-not $rejectedIncomplete) { throw 'An incomplete/failed Kudu deployment was accepted.' }
+    $script:invalidActiveMetadata = $false; $script:responseStatus = 202; $script:kuduReadCount = 0
     $script:failHttp = $true
     $rejected = $false
-    try { Publish-ArmFunctionPackage $subscription 'falta-gente-val-88b74fe6' $appId $package | Out-Null }
+    try { Publish-ArmFunctionPackage $subscription 'falta-gente-val-88b74fe6' $appId $package 'faltagenteval88b74fe6' 'rg-desarrollo-cloud' 'packages' $kuduStateBlob | Out-Null }
     catch { $rejected = $true; if ($_.Exception.Message -like '*sensitive*') { throw 'ARM error leaked credentials or response content.' } }
     if (-not $rejected) { throw 'Expected ARM publication failure.' }
   } finally {
+    Remove-Item Function:Start-Sleep
+    Remove-Item Function:az
     Set-Item Function:Invoke-AzureJson $originalAzureInvoker
     Remove-Item Function:Invoke-WebRequest
   }

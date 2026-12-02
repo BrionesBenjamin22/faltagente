@@ -1,0 +1,202 @@
+name: Register production baseline
+
+on:
+  workflow_dispatch:
+    inputs:
+      ci_run_id:
+        description: Successful non-PR CI run on main for the baseline commit
+        required: true
+        type: string
+      commit:
+        description: Full baseline commit SHA (8d54c77452b840e9fc20e733bc75c4f1bd79d211)
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+  id-token: write
+
+concurrency:
+  group: falta-gente-production
+  cancel-in-progress: false
+
+jobs:
+  baseline:
+    if: vars.CD_ENABLED == 'false' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    env:
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_FUNCTION_APP_NAME: ${{ vars.AZURE_FUNCTION_APP_NAME }}
+      AZURE_PACKAGE_STORAGE_ACCOUNT: ${{ vars.AZURE_PACKAGE_STORAGE_ACCOUNT }}
+      AZURE_PACKAGE_CONTAINER: ${{ vars.AZURE_PACKAGE_CONTAINER }}
+      AZURE_KUDU_STATE_BLOB: ${{ vars.AZURE_KUDU_STATE_BLOB }}
+      AZURE_PRODUCTION_STATE_BLOB: ${{ vars.AZURE_PRODUCTION_STATE_BLOB }}
+      AZURE_API_ORIGIN: ${{ vars.AZURE_PUBLIC_API_ORIGIN }}
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+    steps:
+      - name: Validate trigger, protected environment, and configuration
+        id: context
+        shell: bash
+        env:
+          CI_RUN_ID: ${{ inputs.ci_run_id }}
+          CANDIDATE: ${{ inputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          IMMUTABLE_RELEASES_ENABLED: ${{ vars.IMMUTABLE_RELEASES_ENABLED }}
+        run: |
+          set -euo pipefail
+          [[ "$CI_RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$CANDIDATE" == '8d54c77452b840e9fc20e733bc75c4f1bd79d211' ]]
+          [[ "$IMMUTABLE_RELEASES_ENABLED" == true ]]
+          for key in AZURE_SUBSCRIPTION_ID AZURE_RESOURCE_GROUP AZURE_FUNCTION_APP_NAME AZURE_PACKAGE_STORAGE_ACCOUNT AZURE_PACKAGE_CONTAINER AZURE_KUDU_STATE_BLOB AZURE_PRODUCTION_STATE_BLOB AZURE_API_ORIGIN VERCEL_ORG_ID VERCEL_PROJECT_ID; do
+            [[ -n "${!key:-}" ]] || { echo "Required production configuration is missing: $key" >&2; exit 1; }
+          done
+          run="$(gh api "repos/$REPOSITORY/actions/runs/$CI_RUN_ID")"
+          node -e 'const r=JSON.parse(process.argv[1]); if(r.id.toString()!==process.argv[2]||r.name!=="CI"||r.head_branch!=="main"||r.head_sha!==process.argv[3]||r.status!=="completed"||r.conclusion!=="success"||["pull_request","pull_request_target"].includes(r.event)) process.exit(1)' "$run" "$CI_RUN_ID" "$CANDIDATE"
+          environment="$(gh api "repos/$REPOSITORY/environments/production")"
+          policies="$(gh api "repos/$REPOSITORY/environments/production/deployment-branch-policies")"
+          node -e 'const e=JSON.parse(process.argv[1]),p=JSON.parse(process.argv[2]); if(!e.deployment_branch_policy?.custom_branch_policies||!Array.isArray(p.branch_policies)||p.branch_policies.length!==1||p.branch_policies[0]?.name!=="main") process.exit(1)' "$environment" "$policies"
+          printf 'ci_run_id=%s\ncommit=%s\n' "$CI_RUN_ID" "$CANDIDATE" >> "$GITHUB_OUTPUT"
+          printf '%s' "$run" > "$RUNNER_TEMP/ci-run.json"
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Confirm baseline commit is contained in current main
+        shell: bash
+        env:
+          CANDIDATE: ${{ steps.context.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "$CANDIDATE^{commit}"
+          git merge-base --is-ancestor "$CANDIDATE" origin/main
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - uses: azure/login@a457da9ea143d694b1b9c7c869ebb6e7d145dfea # v2.2.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Read active Azure deployment and download its original package
+        shell: pwsh
+        env:
+          OPERATION_ID: baseline-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = az functionapp show --subscription $env:AZURE_SUBSCRIPTION_ID --resource-group $env:AZURE_RESOURCE_GROUP --name $env:AZURE_FUNCTION_APP_NAME -o json | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $app.name -cne 'falta-gente-val-88b74fe6' -or $app.defaultHostName -cne 'falta-gente-val-88b74fe6.azurewebsites.net') { throw 'Azure Function App identity does not match the approved production target.' }
+          $kuduPath = Join-Path $env:RUNNER_TEMP 'kudu-state.json'
+          az storage blob download --auth-mode login --account-name $env:AZURE_PACKAGE_STORAGE_ACCOUNT --container-name $env:AZURE_PACKAGE_CONTAINER --name $env:AZURE_KUDU_STATE_BLOB --file $kuduPath --overwrite --no-progress --only-show-errors | Out-Null
+          $kudu = Get-Content -Raw $kuduPath | ConvertFrom-Json
+          $deploymentId = [string]$kudu.ActiveDeploymentId
+          $deployment = $kudu.Deployments.$deploymentId
+          if (-not $deploymentId -or -not $deployment -or [int]$deployment.Status -ne 4 -or -not [bool]$deployment.Complete) { throw 'The active Azure deployment is absent, failed, or incomplete.' }
+          $sourceUri = [uri][string]$deployment.SourcePackageUri
+          $segments = $sourceUri.AbsolutePath.Trim('/').Split('/')
+          if ($segments[-2] -cne 'packages' -or $segments[-1] -notmatch '^release-[A-Za-z0-9-]+\.zip$') { throw 'The active Azure deployment does not identify an original release package in the configured packages container.' }
+          $blobName = [uri]::UnescapeDataString($segments[-1])
+          $packagePath = Join-Path $env:RUNNER_TEMP 'azure-functions.zip'
+          az storage blob download --auth-mode login --account-name $env:AZURE_PACKAGE_STORAGE_ACCOUNT --container-name $env:AZURE_PACKAGE_CONTAINER --name $blobName --file $packagePath --overwrite --no-progress --only-show-errors | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download the active Azure deployment package.' }
+          $digest = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $privateState = & ./scripts/azure-functions/production-state.ps1 -Action read -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID -AllowMissing -AllowInProgress
+          if ($LASTEXITCODE -ne 0) { throw 'Could not read private production state.' }
+          $state = $privateState | ConvertFrom-Json
+          $safeSource = $sourceUri.GetLeftPart([UriPartial]::Path)
+          $apiOrigin = $env:AZURE_API_ORIGIN.TrimEnd('/')
+          $azure = [ordered]@{ appName=$env:AZURE_FUNCTION_APP_NAME; subscriptionId=$env:AZURE_SUBSCRIPTION_ID; activeDeploymentId=$deploymentId; deployment=[ordered]@{ id=$deploymentId; status=[int]$deployment.Status; complete=[bool]$deployment.Complete; sourcePackageUri=$safeSource }; packageSha256=$digest; packageBlobName=$blobName; apiOrigin=$apiOrigin }
+          [IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'azure-evidence.json'), ($azure | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+          [IO.File]::WriteAllText((Join-Path $env:RUNNER_TEMP 'private-state.json'), ($state | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+          New-Item -ItemType Directory -Force -Path 'artifacts/azure-functions' | Out-Null
+          Copy-Item -LiteralPath $packagePath -Destination 'artifacts/azure-functions/azure-functions.zip' -Force
+
+      - name: Inspect the exact Vercel Production deployment
+        shell: bash
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ID: dpl_DCRNss5TUNpdoSF8u4Lihwef3qZ8
+          VERCEL_TEAM_ID: team_WJj1B4t49y0EiZ8gDHCVYLtc
+          VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+        run: |
+          set -euo pipefail
+          [[ -n "$VERCEL_TOKEN" ]]
+          [[ "$VERCEL_PROJECT_ID" == 'prj_AS6Ymmdk5qPyIzcTAOlQyVNklv4g' ]]
+          curl --fail --silent --show-error -H "Authorization: Bearer $VERCEL_TOKEN" "https://api.vercel.com/v13/deployments/$VERCEL_ID?teamId=$VERCEL_TEAM_ID" > "$RUNNER_TEMP/vercel-inspect.json"
+          node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")); if(d.id!==process.env.VERCEL_ID||d.projectId!==process.env.VERCEL_PROJECT_ID||d.readyState!=="READY"||d.target!=="production"||d.meta?.githubCommitSha!=="8d54c77452b840e9fc20e733bc75c4f1bd79d211") process.exit(1)' "$RUNNER_TEMP/vercel-inspect.json"
+
+      - name: Validate baseline evidence and prepare immutable release assets
+        id: validate
+        shell: bash
+        env:
+          CI_RUN_ID: ${{ steps.context.outputs.ci_run_id }}
+          COMMIT: ${{ steps.context.outputs.commit }}
+        run: |
+          set -euo pipefail
+          node --input-type=module - "$RUNNER_TEMP/ci-run.json" "$RUNNER_TEMP/azure-evidence.json" "$RUNNER_TEMP/vercel-inspect.json" "$RUNNER_TEMP/private-state.json" "$RUNNER_TEMP/baseline-evidence.json" <<'NODE'
+          import { readFile, writeFile } from 'node:fs/promises';
+          const [ciPath, azurePath, vercelPath, statePath, outPath] = process.argv.slice(2);
+          const ci = JSON.parse(await readFile(ciPath, 'utf8'));
+          const azure = JSON.parse(await readFile(azurePath, 'utf8'));
+          const v = JSON.parse(await readFile(vercelPath, 'utf8'));
+          const privateState = JSON.parse(await readFile(statePath, 'utf8'));
+          const ciRunId = process.env.CI_RUN_ID;
+          const url = /^https:\/\//.test(v.url) ? v.url : `https://${v.url}`;
+          const vercel = { id: v.id, projectId: v.projectId, readyState: v.readyState, target: v.target, meta: v.meta, url };
+          const evidence = { version: 'v0.1.0', commit: process.env.COMMIT, ci: { runId: ciRunId, commit: ci.head_sha, branch: ci.head_branch, conclusion: ci.conclusion, event: ci.event, workflowName: ci.name }, azure, vercel, privateState };
+          await writeFile(outPath, `${JSON.stringify(evidence)}\n`, { mode: 0o600 });
+          NODE
+          node scripts/release/baseline.mjs "$RUNNER_TEMP/baseline-evidence.json" artifacts/azure-functions/azure-functions.zip artifacts/azure-functions/release-manifest.json artifacts/azure-functions/azure-functions.zip.sha256
+          mode="$(node -e 'const e=require(process.argv[1]); const s=e.privateState; process.stdout.write(s.operation?.status==="release-pending"?"retry":"initialize")' "$RUNNER_TEMP/baseline-evidence.json")"
+          op="$(node -e 'const e=require(process.argv[1]); process.stdout.write(e.privateState.operation?.id||"")' "$RUNNER_TEMP/baseline-evidence.json")"
+          printf 'mode=%s\noperation_id=%s\n' "$mode" "$op" >> "$GITHUB_OUTPUT"
+          printf '%s\n' 'Publicación inicial de la línea base de producción v0.1.0.' > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Begin guarded private-state operation
+        id: begin_state
+        if: steps.validate.outputs.mode == 'initialize'
+        shell: pwsh
+        env:
+          OPERATION_ID: baseline-${{ github.run_id }}-${{ github.run_attempt }}
+        run: ./scripts/azure-functions/production-state.ps1 -Action begin -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID
+
+      - name: Mark verified production baseline release-pending
+        id: ready_state
+        if: steps.validate.outputs.mode == 'initialize'
+        shell: pwsh
+        env:
+          OPERATION_ID: baseline-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          $e = Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'baseline-evidence.json') | ConvertFrom-Json
+          ./scripts/azure-functions/production-state.ps1 -Action ready -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID -Version $e.version -Commit $e.commit -CiRunId $e.ci.runId -ApiPackageBlob $e.azure.packageBlobName -ApiPackageSha256 $e.azure.packageSha256 -AzureDeploymentId $e.azure.activeDeploymentId -VercelDeploymentId $e.vercel.id -VercelDeploymentUrl $e.vercel.url
+
+      - name: Clear operation if baseline did not become release-pending
+        if: always() && steps.validate.outputs.mode == 'initialize' && steps.begin_state.outcome == 'success' && steps.ready_state.outcome != 'success'
+        shell: pwsh
+        env:
+          OPERATION_ID: baseline-${{ github.run_id }}-${{ github.run_attempt }}
+        run: ./scripts/azure-functions/production-state.ps1 -Action abort -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID
+
+      - name: Publish the verified baseline release without deploying
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/release/publish-release.mjs v0.1.0 8d54c77452b840e9fc20e733bc75c4f1bd79d211 '${{ github.repository }}' "$RUNNER_TEMP/release-notes.md" artifacts/azure-functions/azure-functions.zip artifacts/azure-functions/azure-functions.zip.sha256 artifacts/azure-functions/release-manifest.json
+
+      - name: Finalize private production baseline record
+        shell: pwsh
+        env:
+          OPERATION_ID: ${{ steps.validate.outputs.mode == 'retry' && steps.validate.outputs.operation_id || format('baseline-{0}-{1}', github.run_id, github.run_attempt) }}
+        run: |
+          $e = Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'baseline-evidence.json') | ConvertFrom-Json
+          ./scripts/azure-functions/production-state.ps1 -Action commit -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID -Version $e.version -Commit $e.commit -CiRunId $e.ci.runId -ApiPackageBlob $e.azure.packageBlobName -ApiPackageSha256 $e.azure.packageSha256 -AzureDeploymentId $e.azure.activeDeploymentId -VercelDeploymentId $e.vercel.id -VercelDeploymentUrl $e.vercel.url

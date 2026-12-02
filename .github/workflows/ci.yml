@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: falta-gente-ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   NEXT_TELEMETRY_DISABLED: '1'
@@ -120,9 +120,43 @@ jobs:
           --tag falta-gente-${{ matrix.app }}:ci
           --build-arg NEXT_PUBLIC_API_URL=http://localhost:3001/api/v1 .
 
+  functions-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Verify PowerShell deployment guards
+        shell: pwsh
+        run: ./scripts/azure-functions/powershell.test.ps1
+      - name: Build and smoke Linux Functions package
+        shell: pwsh
+        run: |
+          ./scripts/azure-functions/package.ps1 -OutputDirectory 'ci-functions'
+          ./scripts/azure-functions/package-check.ps1 -PackagePath 'artifacts/ci-functions/azure-functions.zip'
+          ./scripts/azure-functions/smoke.ps1 -Image 'falta-gente-api-functions:ci-smoke'
+      - name: Write artifact provenance
+        shell: pwsh
+        env:
+          CI_COMMIT: ${{ github.sha }}
+          CI_RUN_ID: ${{ github.run_id }}
+          CI_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: ./scripts/azure-functions/write-ci-manifest.ps1 -PackagePath 'artifacts/ci-functions/azure-functions.zip'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: falta-gente-functions-${{ github.sha }}
+          path: |
+            artifacts/ci-functions/azure-functions.zip
+            artifacts/ci-functions/azure-functions.zip.sha256
+            artifacts/ci-functions/manifest.json
+          if-no-files-found: error
+          retention-days: 30
+
   ci-required:
     if: ${{ always() }}
-    needs: [quality, integration, browser, docker]
+    needs: [quality, integration, browser, docker, functions-package]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -132,7 +166,7 @@ jobs:
         run: |
           node --input-type=module - <<'NODE'
           const jobs = JSON.parse(process.env.JOB_RESULTS);
-          const required = ['quality', 'integration', 'browser', 'docker'];
+          const required = ['quality', 'integration', 'browser', 'docker', 'functions-package'];
           for (const job of required) {
             const result = jobs[job]?.result;
             console.log(`${job}: ${result ?? 'missing'}`);

@@ -23,6 +23,64 @@ locals {
     VAPID_PRIVATE_KEY = "vapid-private-key"
     VAPID_SUBJECT     = "vapid-subject"
   } : {})
+  github_cd_grants = var.github_cd_service_principal_object_id == null ? [] : concat(
+    [
+      {
+        key   = "function-app"
+        scope = azurerm_function_app_flex_consumption.runtime.id
+        role  = "Website Contributor"
+      },
+      {
+        key   = "package-storage"
+        scope = "${azurerm_storage_account.runtime.id}/blobServices/default/containers/packages"
+        role  = "Storage Blob Data Contributor"
+      },
+      {
+        key   = "package-storage-delegator"
+        scope = azurerm_storage_account.runtime.id
+        role  = "Storage Blob Delegator"
+      },
+      {
+        key   = "package-storage-reader"
+        scope = azurerm_storage_account.runtime.id
+        role  = "Reader"
+      },
+      {
+        key   = "key-vault-resource-reader"
+        scope = azurerm_key_vault.runtime.id
+        role  = "Reader"
+      },
+      {
+        key   = "key-vault-secret-metadata-reader"
+        scope = azurerm_key_vault.runtime.id
+        role  = "Key Vault Reader"
+      },
+      {
+        key   = "monitoring"
+        scope = azurerm_application_insights.runtime.id
+        role  = "Monitoring Reader"
+      },
+    ],
+    [for index, scope in var.github_cd_secret_scope_ids : {
+      key   = "migration-secret-${index}"
+      scope = scope
+      role  = "Key Vault Secrets User"
+    }]
+  )
+}
+
+resource "terraform_data" "github_cd_scope_guard" {
+  input = var.github_cd_secret_scope_ids
+  lifecycle {
+    precondition {
+      condition = var.github_cd_service_principal_object_id == null ? length(var.github_cd_secret_scope_ids) == 0 : (
+        var.deployment_environment == "production" && length(var.github_cd_secret_scope_ids) == 1 &&
+        alltrue([for scope in var.github_cd_secret_scope_ids : startswith(scope, "${azurerm_key_vault.runtime.id}/secrets/")]) &&
+        try(basename(var.github_cd_secret_scope_ids[0]), "") == "migration-check-database-url"
+      )
+      error_message = "CD identity is production-only and may read only the dedicated migration-check-database-url value at its exact secret scope."
+    }
+  }
 }
 
 resource "azurerm_user_assigned_identity" "runtime" {
@@ -84,6 +142,15 @@ resource "azurerm_role_assignment" "secret_reader" {
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.runtime.principal_id
   principal_type       = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "github_cd" {
+  for_each             = { for grant in local.github_cd_grants : grant.key => grant }
+  scope                = each.value.scope
+  role_definition_name = each.value.role
+  principal_id         = var.github_cd_service_principal_object_id
+  principal_type       = "ServicePrincipal"
+  depends_on           = [terraform_data.github_cd_scope_guard]
 }
 
 resource "azurerm_role_assignment" "secret_operator" {

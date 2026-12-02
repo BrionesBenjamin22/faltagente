@@ -94,6 +94,24 @@ try {
   }
   $zip.Dispose()
   Assert-LinuxFunctionPackage $package
+  function Add-PackageTestEntry([string]$Name, [string]$Content) {
+    $archive = [IO.Compression.ZipFile]::Open($package, [IO.Compression.ZipArchiveMode]::Update)
+    try {
+      $old = $archive.GetEntry($Name); if ($old) { $old.Delete() }
+      $entry = $archive.CreateEntry($Name)
+      $writer = [IO.StreamWriter]::new($entry.Open())
+      try { $writer.Write($Content) } finally { $writer.Dispose() }
+    } finally { $archive.Dispose() }
+  }
+  $sample = 'postgresql://login:password@'
+  Add-PackageTestEntry 'node_modules/prisma/build/index.js' $sample
+  & (Join-Path $PSScriptRoot 'package-check.ps1') -PackagePath $package | Out-Null
+  Add-PackageTestEntry 'node_modules/prisma/build/index.js' ($sample + ' postgresql://fake:secret@')
+  Assert-Throws { & (Join-Path $PSScriptRoot 'package-check.ps1') -PackagePath $package } 'additional credential after Prisma example'
+  Add-PackageTestEntry 'node_modules/prisma/build/index.js' $sample
+  Add-PackageTestEntry 'apps/api/dist/other.js' $sample
+  Assert-Throws { & (Join-Path $PSScriptRoot 'package-check.ps1') -PackagePath $package } 'example outside allowed Prisma file'
+  Add-PackageTestEntry 'apps/api/dist/other.js' 'safe'
   $zip = [IO.Compression.ZipFile]::Open($package, [IO.Compression.ZipArchiveMode]::Update)
   $null = $zip.CreateEntry('.env.production')
   $zip.Dispose()

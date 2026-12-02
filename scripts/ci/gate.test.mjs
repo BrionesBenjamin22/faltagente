@@ -6,7 +6,7 @@ import test from 'node:test';
 // Exercise the actual workflow gate, including missing, skipped and cancelled dependencies.
 const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
 const code = workflow.match(/node --input-type=module - <<'NODE'\r?\n([\s\S]*?)\r?\n\s+NODE/)[1];
-const names = ['quality', 'integration', 'browser', 'docker'];
+const names = ['quality', 'integration', 'browser', 'docker', 'functions-package'];
 const success = () => Object.fromEntries(names.map(name => [name, { result: 'success' }]));
 const run = jobs => spawnSync(process.execPath, ['--input-type=module', '-e', code], {
   env: { ...process.env, JOB_RESULTS: JSON.stringify(jobs) }, encoding: 'utf8',

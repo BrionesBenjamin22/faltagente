@@ -48,6 +48,10 @@ No se modifica el cliente HTTP: conserva cookies mediante `credentials: "include
 
 Consultar [Docker](../../docs/DOCKER.md) para migraciones controladas, configuración, logs, persistencia y parada del stack.
 
+## Despliegue coordinado
+
+`vercel.json` desactiva los despliegues Git automáticos. El frontend se prepara con el commit exacto, sin dominio público, y se promueve junto con la API mediante los workflows de CD. El token Vercel pertenece exclusivamente al environment protegido `production`. La activación y la validación remota siguen pendientes; consultar [CD](../../docs/CD.md) y [CD-01](../../docs/tasks/pending/CD-01-releases.md).
+
 ## Compartir partidos
 
 El detalle público permite copiar su enlace y abrir WhatsApp, Telegram, X o las aplicaciones nativas disponibles. Un disparador con icono abre un popover en escritorio y un bottom sheet modal en móvil. Ver [MATCH-SHARING.md](MATCH-SHARING.md) para componentes, permisos, validaciones, accesibilidad y pruebas.
