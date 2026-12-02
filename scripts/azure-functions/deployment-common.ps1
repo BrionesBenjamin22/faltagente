@@ -117,7 +117,7 @@ function Read-FlexQuotaEvidence {
     [Parameter(Mandatory)][string]$SubscriptionId,
     [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow
   )
-  try { $evidence = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path) | ConvertFrom-Json }
+  try { $evidence = ConvertFrom-JsonPreservingDateStrings ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path)) }
   catch { throw 'Quota evidence must be an existing JSON file.' }
   foreach ($field in @('subscriptionId', 'region', 'availableMemoryMb', 'checkedAt', 'source', 'reference')) {
     if ($null -eq $evidence.PSObject.Properties[$field]) { throw "Quota evidence is missing $field." }
@@ -221,13 +221,22 @@ function Assert-NeonTarget {
   }
 }
 
+function ConvertFrom-JsonPreservingDateStrings {
+  param([string]$Json)
+  $command = Get-Command ConvertFrom-Json -CommandType Cmdlet
+  if ($command.Parameters.ContainsKey('DateKind')) {
+    return $Json | ConvertFrom-Json -DateKind String
+  }
+  return $Json | ConvertFrom-Json
+}
+
 function Read-NeonTargetEvidence {
   param([string]$Path, [string]$BranchId, [string]$EndpointId, [string]$DatabaseName, [string]$ProjectId, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
   Assert-NeonTarget $BranchId $EndpointId $DatabaseName
   if ($BranchId -ceq 'br-floral-brook-b6s0r9fg' -or $EndpointId -ceq 'ep-raspy-dew-b664weuy') {
     throw 'The known isolated Azure validation branch and endpoint cannot be used as production.'
   }
-  try { $evidence = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path) | ConvertFrom-Json }
+  try { $evidence = ConvertFrom-JsonPreservingDateStrings ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path)) }
   catch { throw 'Supply nonsecret production target evidence recorded from Neon, separate from Key Vault metadata.' }
   foreach ($field in @('source', 'projectId', 'branchId', 'endpointId', 'databaseName', 'hostname', 'checkedAt')) {
     if (-not $evidence.PSObject.Properties[$field]) { throw "Neon target evidence is missing $field." }

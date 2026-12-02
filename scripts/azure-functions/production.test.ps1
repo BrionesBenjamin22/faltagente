@@ -62,20 +62,32 @@ New-Item -ItemType Directory -Path $sandbox | Out-Null
 try {
   $evidencePath = Join-Path $sandbox 'neon.json'
   $now = [DateTimeOffset]::Parse('2026-11-30T12:00:00Z')
-  $evidence = @{ source = 'NeonAPI'; projectId = 'project-example'; branchId = 'br-production'; endpointId = 'ep-production'; databaseName = 'neondb'; hostname = 'ep-production-pooler.us-east-2.aws.neon.tech'; checkedAt = '2026-11-30T11:00:00Z' }
+  $validCheckedAt = $now.AddHours(-1).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture)
+  $evidence = @{ source = 'NeonAPI'; projectId = 'project-example'; branchId = 'br-production'; endpointId = 'ep-production'; databaseName = 'neondb'; hostname = 'ep-production-pooler.us-east-2.aws.neon.tech'; checkedAt = $validCheckedAt }
   function Save-Evidence { [IO.File]::WriteAllText($evidencePath, ($evidence | ConvertTo-Json)) }
   Save-Evidence
   $null = Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now
+  $evidence.checkedAt = $now.AddHours(-24).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture); Save-Evidence
+  $null = Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now
+  $evidence.checkedAt = $now.AddHours(-24).AddSeconds(-1).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture); Save-Evidence
+  Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'provider evidence older than 24 hours'
+  $evidence.checkedAt = $now.AddMinutes(2).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture); Save-Evidence
+  $null = Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now
+  $evidence.checkedAt = $now.AddMinutes(2).AddSeconds(1).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture); Save-Evidence
+  Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'provider evidence more than two minutes in future'
+  $evidence.checkedAt = $now.AddHours(-1).ToString('yyyy-MM-ddTHH:mm:sszzz', [Globalization.CultureInfo]::InvariantCulture); Save-Evidence
+  Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'provider evidence timestamp must end in Z'
+  $evidence.checkedAt = $validCheckedAt; Save-Evidence
   Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-floral-brook-b6s0r9fg' 'ep-production' 'neondb' 'project-example' $now } 'known validation branch cannot become production'
   Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-raspy-dew-b664weuy' 'neondb' 'project-example' $now } 'known validation endpoint cannot become production'
   Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-other' $now } 'provider evidence project mismatch'
   $evidence.endpointId = 'ep-isolated'; Save-Evidence
   Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'provider evidence endpoint mismatch'
-  $evidence.endpointId = 'ep-production'; $evidence.checkedAt = '2026-11-28T11:00:00Z'; Save-Evidence
+  $evidence.endpointId = 'ep-production'; $evidence.checkedAt = $now.AddHours(-25).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture); Save-Evidence
   Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'stale provider evidence'
-  $evidence.checkedAt = '2026-11-30T12:03:00Z'; Save-Evidence
+  $evidence.checkedAt = $now.AddMinutes(3).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture); Save-Evidence
   Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'future provider evidence'
-  $evidence.checkedAt = '2026-11-30T11:00:00Z'; $evidence.source = 'KeyVaultTags'; Save-Evidence
+  $evidence.checkedAt = $now.AddHours(-1).ToString("yyyy-MM-ddTHH:mm:ss'Z'", [Globalization.CultureInfo]::InvariantCulture); $evidence.source = 'KeyVaultTags'; Save-Evidence
   Assert-Throws { Read-NeonTargetEvidence $evidencePath 'br-production' 'ep-production' 'neondb' 'project-example' $now } 'self-written tags are not provider evidence'
 
   $originalMetadataReader = (Get-Item Function:Invoke-AzureJson).ScriptBlock
