@@ -101,6 +101,36 @@ it("offers reduction and full cancellation in organizer groups and confirms an o
   expect(cancel).toHaveBeenCalledExactlyOnceWith("match", "reservation", { expectedVersion: 2, reason: "Cambio de organización" });
 });
 
+it("renders compact accessible confirmed rows and paginates without changing page behavior", async () => {
+  const organizer = vi.spyOn(reservationsService, "organizer")
+    .mockResolvedValueOnce({ items: [{ ...reservation, holder: { id: "player-1", name: "Titular uno" } }], total: 10, page: 1, pageSize: 9, hasMore: true })
+    .mockResolvedValueOnce({ items: [{ ...reservation, id: "reservation-10", holder: { id: "player-10", name: "Titular diez" } }], total: 10, page: 2, pageSize: 9, hasMore: false })
+    .mockResolvedValueOnce({ items: [{ ...reservation, holder: { id: "player-1", name: "Titular uno" } }], total: 10, page: 1, pageSize: 9, hasMore: true });
+  wrapper(<OrganizerReservations userId="organizer" matchId="match" canCancel />);
+  const list = await screen.findByRole("region", { name: "Reservas confirmadas" });
+  await within(list).findByText("Titular uno");
+  expect(within(list).getByText("Titular uno")).toBeInTheDocument();
+  expect(within(list).getByText("3 lugares reservados")).toBeInTheDocument();
+  expect(within(list).getByRole("button", { name: "Cancelar reserva de Titular uno" })).toHaveTextContent("Cancelar reserva");
+  expect(within(list).getByRole("button", { name: "Página anterior" })).toBeDisabled();
+  expect(within(list).getByRole("button", { name: "Página siguiente" })).toBeEnabled();
+  expect(within(list).getByText("Página 1 de 2")).toBeInTheDocument();
+  fireEvent.click(within(list).getByRole("button", { name: "Página siguiente" }));
+  expect(await within(list).findByText("Titular diez")).toBeInTheDocument();
+  expect(within(list).getByText("Página 2 de 2")).toBeInTheDocument();
+  expect(within(list).getByRole("button", { name: "Página siguiente" })).toBeDisabled();
+  expect(within(list).getByRole("button", { name: "Página anterior" })).toBeEnabled();
+  fireEvent.click(within(list).getByRole("button", { name: "Página anterior" }));
+  expect(await within(list).findByText("Titular uno")).toBeInTheDocument();
+  expect(organizer).toHaveBeenLastCalledWith("match", 1);
+});
+
+it("keeps the page indicator useful when the response has no reliable total", async () => {
+  vi.spyOn(reservationsService, "organizer").mockResolvedValue({ items: [{ ...reservation, holder: { id: "player", name: "Titular" } }], total: Number.NaN, page: 1, pageSize: 9, hasMore: false });
+  wrapper(<OrganizerReservations userId="organizer" matchId="match" canCancel />);
+  expect(await screen.findByText("Página 1", { exact: true })).toBeInTheDocument();
+});
+
 it("retains the organizer reason after failure and validates its length before cancelling", async () => {
   const cancel = vi.spyOn(reservationsService, "cancelByOrganizer").mockRejectedValue(new Error("offline"));
   wrapper(<OrganizerReservationCancellation reservation={{ ...reservation, holder: { id: "player", name: "Titular" } }} userId="organizer" onClose={vi.fn()} onSuccess={vi.fn()} onReload={vi.fn()} />);

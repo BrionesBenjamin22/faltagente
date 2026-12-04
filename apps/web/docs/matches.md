@@ -80,7 +80,13 @@ El editor conserva una instantánea de cantidad y versión mientras está abiert
 
 ### Gestión del organizador
 
-`OrganizerReservations` consulta exclusivamente para el organizador autenticado y lista reservas confirmadas agrupadas por titular, nueve por página. En partidos futuros vigentes ofrece `Reducir lugares de …` y `Cancelar reserva de …`. Reutiliza `QuantityManagement` para reducir y `OrganizerReservationCancellation` para cancelar toda una reserva. Sólo estos formularios del organizador muestran un motivo opcional recortado de hasta 500 caracteres, que el titular podrá consultar. El motivo puede omitirse; ante errores se conserva y ante conflictos se exige recarga explícita. Los permisos se comprueban nuevamente en backend.
+`OrganizerReservations` consulta exclusivamente para el organizador autenticado y lista reservas confirmadas agrupadas por titular, nueve por página. En partidos futuros vigentes ofrece `Reducir lugares de …` y `Cancelar reserva`, con el titular incluido en su etiqueta accesible. Reutiliza `QuantityManagement` para reducir y `OrganizerReservationCancellation` para cancelar toda una reserva. Sólo estos formularios del organizador muestran un motivo opcional recortado de hasta 500 caracteres, que el titular podrá consultar. El motivo puede omitirse; ante errores se conserva y ante conflictos se exige recarga explícita. Los permisos se comprueban nuevamente en backend.
+
+### Presentacion de reservas confirmadas (UI-POST-03)
+
+Las reservas del organizador se agrupan con borde discreto, icono de usuario, nombre principal y cantidad secundaria. La cancelacion conserva su confirmacion y permisos, con icono y tratamiento destructivo de bajo enfasis. Las confirmaciones mantienen sus textos y duracion, con icono y fondo de exito local.
+
+La paginacion centrada utiliza chevrons con superficies de 44 x 44 px y etiquetas accesibles. Presenta pagina actual y total cuando los datos disponibles son fiables; en otro caso conserva solo la pagina actual. No cambia consultas, orden ni tamano de pagina. Los estilos locales se adaptan a mobile y a los temas existentes.
 
 ### Contratos, tipos y hooks
 

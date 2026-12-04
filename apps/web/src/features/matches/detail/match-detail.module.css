@@ -78,6 +78,32 @@
 .occupancyFoot { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; font-size:.75rem; color:var(--detail-muted); margin-top:9px; }
 .reservationSection { border-top:1px solid var(--detail-border); margin-top:26px; padding-top:22px; }
 .reservation { margin:0; min-width:0; }
+.confirmedReservations { display:grid; gap:9px; list-style:none; padding:0; margin:12px 0 0; }
+.confirmedReservation { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:10px; min-width:0; padding:10px 11px; border:1px solid var(--detail-border); border-radius:12px; background:var(--detail-surface); }
+.reservationHolder { display:flex; align-items:center; gap:10px; min-width:0; }
+.reservationHolder>svg { width:19px; height:19px; flex:none; color:var(--detail-muted); }
+.reservationHolder>div { display:grid; min-width:0; gap:1px; }
+.reservationHolder strong { overflow-wrap:anywhere; font-size:.9rem; line-height:1.35; }
+.reservationHolder span { color:var(--detail-muted); font-size:.79rem; line-height:1.4; }
+.reservationActions { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:6px; }
+.reservationActions .reservationAction,.reservationActions .cancelReservation { width:auto; min-height:40px; padding:7px 10px; border-radius:9px; font-size:.78rem; line-height:1.25; }
+.reservationActions .reservationAction { min-height:40px; }
+.reservationActions .cancelReservation { color:var(--danger); border-color:color-mix(in srgb,var(--danger) 32%,var(--detail-border)); background:transparent; }
+.reservationActions .cancelReservation:hover:not(:disabled) { color:var(--danger); border-color:var(--danger); background:color-mix(in srgb,var(--danger) 8%,var(--detail-surface)); }
+.reservationActions .cancelReservation:active:not(:disabled) { background:color-mix(in srgb,var(--danger) 14%,var(--detail-surface)); }
+.reservationActions .cancelReservation:focus-visible { outline:3px solid var(--focus); outline-offset:3px; }
+.reservationActions .cancelReservation:disabled { opacity:.5; cursor:not-allowed; }
+.reservationActions .cancelReservation svg { width:15px; height:15px; flex:none; }
+.reservationSuccess { display:flex; align-items:center; gap:9px; margin:10px 0 12px; padding:10px 12px; border:1px solid color-mix(in srgb,var(--success) 24%,var(--detail-border)); border-radius:11px; background:color-mix(in srgb,var(--success) 8%,var(--detail-surface)); color:var(--success); font-size:.86rem; font-weight:650; line-height:1.4; }
+.reservationSuccess svg { width:18px; height:18px; flex:none; }
+.reservationPagination { display:flex; justify-content:center; align-items:center; gap:12px; margin-top:13px; }
+.reservationPagination>span { min-width:7.5rem; color:var(--detail-muted); text-align:center; font-size:.82rem; font-variant-numeric:tabular-nums; }
+.reservationPagination .paginationButton { display:grid; place-items:center; width:44px; height:44px; min-height:44px; padding:0; border:1px solid var(--detail-border); border-radius:10px; background:var(--detail-surface); color:var(--detail-copy); }
+.reservationPagination .paginationButton:hover:not(:disabled) { background:var(--detail-soft); border-color:var(--detail-border); }
+.reservationPagination .paginationButton:active:not(:disabled) { background:color-mix(in srgb,var(--detail-accent) 14%,var(--detail-surface)); }
+.reservationPagination .paginationButton:focus-visible { outline:3px solid var(--focus); outline-offset:3px; }
+.reservationPagination .paginationButton:disabled { opacity:.45; cursor:not-allowed; }
+.reservationPagination .paginationButton svg { width:18px; height:18px; }
 .reservation>p:first-child { margin-top:0; }
 .reservation :global(.notice) { border-radius:13px; border-left:0; }
 .reservationControls { display:flex; flex-wrap:wrap; gap:14px; align-items:end; }
@@ -180,6 +206,9 @@
   .detailItem strong { font-size:.83rem; }
   .detailItem small,.detailItem span { font-size:.73rem; }
   .bookingPrice strong { font-size:2.3rem; }
+  .confirmedReservation { grid-template-columns:minmax(0,1fr); gap:8px; padding:10px; }
+  .reservationActions { justify-content:flex-start; }
+  .reservationActions .reservationAction,.reservationActions .cancelReservation { min-height:44px; }
 }
 @media(max-width:355px) {
   .heroArt { width:min(82%,250px); margin-bottom:-8px; }
