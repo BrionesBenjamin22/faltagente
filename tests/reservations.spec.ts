@@ -37,7 +37,7 @@ test('reserves, cancels with recovery, reopens places and preserves paginated pr
     await page.getByRole('button', { name: 'Ingresar', exact: true }).click();
     await expect.poll(() => new URL(page.url()).pathname).toBe('/');
     await page.goto(`/partidos/${matchId}`);
-    await page.getByLabel('Cantidad de lugares', { exact: true }).fill('2');
+    await page.getByRole('button', { name: 'Aumentar cantidad de lugares', exact: true }).click();
     const confirmation = page.waitForResponse(response => response.url() === `${api}/matches/${matchId}/reservations` && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Inscribirme', exact: true }).click();
     expect((await confirmation).status()).toBe(201);
@@ -95,7 +95,11 @@ test('reserves, cancels with recovery, reopens places and preserves paginated pr
     // Three new bookings keep the original cancellation and require a second history page.
     // Filling all places also exercises CLOSED -> OPEN when each reservation is cancelled.
     for (let index = 1; index <= 3; index++) {
-      await page.getByLabel('Cantidad de lugares', { exact: true }).fill('3');
+      const quantity = page.getByRole('spinbutton', { name: 'Cantidad de lugares', exact: true });
+      for (let selected = Number(await quantity.getAttribute('aria-valuenow')); selected < 3; selected++) {
+        await page.getByRole('button', { name: 'Aumentar cantidad de lugares', exact: true }).click();
+      }
+      await expect(quantity).toHaveAttribute('aria-valuenow', '3');
       await page.getByRole('button', { name: 'Inscribirme', exact: true }).click();
       await expect(page.getByText('Inscripción confirmada', { exact: true })).toBeVisible();
       expect(await db.match.findUniqueOrThrow({ where: { id: matchId } })).toMatchObject({ availablePlaces: 0, status: 'CLOSED' });

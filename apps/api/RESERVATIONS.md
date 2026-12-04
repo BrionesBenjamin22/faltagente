@@ -78,3 +78,7 @@ pnpm --filter api exec vitest run --config vitest.config.e2e.ts test/reservation
 ```
 
 La entrega actual fue validada manualmente y aprobada para commits el 26 de noviembre de 2026. Ver [RESERVATIONS-04](../../docs/tasks/finished/RESERVATIONS-04-quantity-reduction.md); la [entrega anterior](../../docs/tasks/RESERVATIONS-03.md) documenta la incorporación de cancelación de partidos con reservas activas.
+
+## Compatibilidad con UI-POST-03 y UI-POST-04
+
+La interfaz validada el 4 de diciembre de 2026 reutiliza endpoints, payloads, versiones e invalidaciones existentes. El selector de una reserva confirmada permite únicamente reducir, con mínimo uno y máximo igual a la cantidad confirmada; no agrega soporte para aumentos. La paginación del organizador conserva nueve elementos por página. Los mensajes accionables interpretan los códigos existentes sin exponer detalles internos. No se modifican backend, modelos, autenticación, transacciones ni reglas de participación diaria, y no se requieren migraciones ni seeds nuevos.

@@ -78,6 +78,10 @@
 .occupancyFoot { display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; font-size:.75rem; color:var(--detail-muted); margin-top:9px; }
 .reservationSection { border-top:1px solid var(--detail-border); margin-top:26px; padding-top:22px; }
 .reservation { margin:0; min-width:0; }
+.reservationError { display:flex; align-items:flex-start; gap:9px; margin:12px 0; padding:12px; border:1px solid color-mix(in srgb,var(--danger) 30%,var(--detail-border)); border-radius:11px; background:color-mix(in srgb,var(--danger) 7%,var(--detail-surface)); color:var(--danger); font-size:.86rem; line-height:1.5; overflow-wrap:anywhere; }
+.reservationError>svg { width:19px; height:19px; flex:none; margin-top:2px; }
+.reservationError p { margin:0; }
+.reservationError a { display:inline-block; margin-top:8px; color:inherit; font-weight:650; text-decoration:underline; text-underline-offset:3px; }
 .confirmedReservations { display:grid; gap:9px; list-style:none; padding:0; margin:12px 0 0; }
 .confirmedReservation { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:10px; min-width:0; padding:10px 11px; border:1px solid var(--detail-border); border-radius:12px; background:var(--detail-surface); }
 .reservationHolder { display:flex; align-items:center; gap:10px; min-width:0; }
@@ -106,19 +110,33 @@
 .reservationPagination .paginationButton svg { width:18px; height:18px; }
 .reservation>p:first-child { margin-top:0; }
 .reservation :global(.notice) { border-radius:13px; border-left:0; }
-.reservationControls { display:flex; flex-wrap:wrap; gap:14px; align-items:end; }
-.reservationQuantity { display:grid; gap:6px; width:100%; }
+.reservationControls { display:grid; gap:12px; }
+.reservationQuantity { display:flex; align-items:center; justify-content:space-between; gap:10px; min-width:0; }
 .reservationQuantity label { font-size:.84rem; font-weight:750; }
-.reservationQuantity input { width:100%; background:var(--detail-surface); }
-.reservationButton,.reservationControls button { width:100%; min-height:48px; border-radius:11px; font-weight:750; }
-.reservationControls button { order:2; }
-.reservationControls .reservationQuantity { order:1; }
+.reservationButton { width:100%; min-height:48px; border-radius:11px; font-weight:750; }
 .reservationHint { margin:11px 0 0; font-size:.82rem; color:var(--detail-muted); }
-.confirmedStatus { background:var(--detail-soft); border-radius:14px; padding:16px; margin-bottom:14px; }
-.confirmedStatus p { margin:0; }
-.confirmedStatus p:first-child { font-size:.94rem; font-weight:800; color:var(--detail-accent); }
-.confirmedStatus p+p { color:var(--detail-muted); font-size:.85rem; margin-top:4px; }
-.cancelButton { width:100%; margin-top:4px; border-radius:11px; }
+.ownReservation { border:1px solid color-mix(in srgb,var(--success) 30%,var(--detail-border)); border-radius:14px; background:var(--detail-surface); overflow:hidden; }
+.confirmedStatus { background:color-mix(in srgb,var(--success) 7%,var(--detail-surface)); padding:15px 16px; }
+.confirmedHeading { display:flex; align-items:center; gap:8px; color:var(--success); font-size:.94rem; line-height:1.4; }
+.confirmedHeading svg { width:20px; height:20px; flex:none; }
+.confirmedDetails { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:14px; }
+.confirmedDetails>div:first-child { display:grid; gap:3px; min-width:0; }
+.confirmedDetails>div:first-child strong { font-size:.87rem; }
+.confirmedDetails>div:first-child span { color:var(--detail-muted); font-size:.8rem; }
+.quantityStepper { display:flex; align-items:center; gap:6px; flex:none; }
+.quantityValue { display:grid; place-items:center; width:70px; height:40px; flex:none; border:1px solid var(--detail-border); border-radius:999px; background:var(--detail-soft); color:var(--detail-copy); font-size:.92rem; font-weight:750; text-align:center; font-variant-numeric:tabular-nums; }
+.quantityButtons { display:grid; grid-template-rows:28px 28px; gap:0; }
+.quantityButtons button { display:grid; place-items:center; width:44px; height:28px; padding:0; border:0; border-radius:6px; background:transparent; color:var(--detail-copy); cursor:pointer; }
+.quantityButtons button:hover:not(:disabled) { background:color-mix(in srgb,var(--detail-copy) 6%,transparent); }
+.quantityButtons button:focus-visible { position:relative; z-index:1; outline:3px solid var(--focus); outline-offset:1px; }
+.quantityButtons button:disabled { color:var(--detail-muted); opacity:.45; cursor:not-allowed; }
+.quantityButtons svg { width:18px; height:18px; }
+.modifyReservationButton { width:100%; margin-top:12px; }
+.ownReservationReview { border-top:1px solid var(--detail-border); margin-top:0; padding:14px 15px 15px; }
+.cancelButton { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:42px; margin:11px 0 0; padding:8px 12px; border:1px solid color-mix(in srgb,var(--danger) 22%,var(--detail-border)); border-radius:11px; background:transparent; color:var(--danger); font-size:.8rem; }
+.cancelButton:hover:not(:disabled) { border-color:var(--danger); background:color-mix(in srgb,var(--danger) 7%,var(--detail-surface)); color:var(--danger); }
+.cancelButton:focus-visible { outline:3px solid var(--focus); outline-offset:3px; }
+.cancelButton svg { width:17px; height:17px; flex:none; }
 .sharingArea { display:flex; flex-direction:column; border-top:1px solid var(--detail-border); margin-top:18px; padding-top:18px; }
 .sharingArea>span,.sharingArea button { width:100%; }
 .sharingArea button { display:flex; justify-content:center; gap:10px; font-weight:700; border-radius:12px; }
