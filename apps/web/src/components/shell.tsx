@@ -15,7 +15,7 @@ export function Shell({ children }: { children: ReactNode }) {
       {warning || restore ? <AccountNotice
         title={restore ? "Recuperá tu sesión" : "Tu sesión está por finalizar"}
         description={restore ? "Tu sesión finalizó. Recuperala para continuar donde estabas." : "Mantené tu sesión activa para seguir usando tu cuenta."}
-        actions={<><button className="button" disabled={state.pending} onClick={() => void state.refresh()}>{restore ? "Recuperar sesión" : "Mantener sesión"}</button><button className="button secondary" disabled={state.pending} onClick={() => void state.logout()}>Cerrar sesión</button></>}
+        actions={<><button className="button" disabled={state.pending} onClick={() => void state.refresh(restore)}>{restore ? "Recuperar sesión" : "Mantener sesión"}</button><button className="button secondary" disabled={state.pending} onClick={() => void state.logout()}>Cerrar sesión</button></>}
         feedback={state.feedback}
       /> : null}
       {state.feedback && !warning && !restore ? <p className="notice" role="status">{state.feedback}</p> : null}{children}

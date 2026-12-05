@@ -27,7 +27,8 @@ it("groups session recovery, pending actions and feedback in one labelled notice
   expect(within(notice).getByRole("status")).toHaveTextContent(state.feedback);
   expect(screen.getAllByText(state.feedback)).toHaveLength(1);
   fireEvent.click(within(notice).getByRole("button", { name: "Recuperar sesión" }));
-  expect(state.refresh).toHaveBeenCalledTimes(1);
+  expect(state.refresh).toHaveBeenCalledOnce();
+  expect(state.refresh).toHaveBeenCalledWith(true);
   fireEvent.click(within(notice).getByRole("button", { name: "Cerrar sesión" }));
   expect(state.logout).toHaveBeenCalledTimes(1);
   state.pending = true;
@@ -41,7 +42,8 @@ it("offers the existing renewal action when the session is about to expire", () 
   render(<Shell>Contenido</Shell>);
   const notice = screen.getByRole("region", { name: "Tu sesión está por finalizar" });
   fireEvent.click(within(notice).getByRole("button", { name: "Mantener sesión" }));
-  expect(state.refresh).toHaveBeenCalledTimes(1);
+  expect(state.refresh).toHaveBeenCalledOnce();
+  expect(state.refresh).toHaveBeenCalledWith(false);
 });
 
 it("keeps anonymous navigation limited to login and register across page content changes", () => {

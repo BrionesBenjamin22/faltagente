@@ -28,9 +28,15 @@ function useSessionState() {
   const { refetch } = query;
   useEffect(() => { if (expired) void refetch(); }, [expired, refetch]);
   async function synchronize() { await client.invalidateQueries({ queryKey: sessionKey }); }
-  async function refresh() {
+  async function refresh(recovery = false) {
     setPending(true); setFeedback("");
-    try { await authService.refresh(); await synchronize(); setFeedback("Sesión renovada correctamente."); }
+    try {
+      await authService.refresh();
+      await synchronize();
+      const message = "Sesión renovada correctamente.";
+      if (recovery) notify.success(message, { id: "session-recovery", duration: 3000 });
+      else setFeedback(message);
+    }
     catch (error) { await synchronize(); setFeedback(errorMessage(error)); }
     finally { setPending(false); }
   }
