@@ -111,13 +111,29 @@ Todas las rutas usan `/api/v1`. `reservationsService` emplea el transporte exist
 
 El componente local `QuantityStepper` se comparte entre inscripcion inicial y confirmada. Conserva la capsula de 70 x 40 px, semantica `spinbutton`, valores minimo/maximo/actual y navegacion con flechas de teclado. Los chevrons de 18 px se ubican fuera de la capsula, a 6 px, en botones de 44 x 28 px sin superposicion; el conjunto mide 56 px de alto. Mantiene foco visible, estados deshabilitados y hover discreto, sin introducir animaciones.
 
-El selector no envia solicitudes al modificar el borrador. Solo muestra `Modificar reserva`, a todo el ancho y sin separador, texto de cambio pendiente ni boton Descartar, cuando hay una reduccion pendiente. Restaurar la cantidad confirmada con las flechas oculta la accion. `OwnReservationChange` conserva revision explicita, advertencias y opcion de volver a editar; confirma mediante `useUpdateReservationPlaces` y `retainedPlacesSchema`.
+El selector no envia solicitudes al modificar el borrador. Solo muestra `Modificar reserva`, a todo el ancho y sin separador, texto de cambio pendiente ni boton Descartar, cuando hay una reduccion pendiente. Restaurar la cantidad confirmada con las flechas oculta la accion. `OwnReservationChange` conserva revision explicita y advertencias; confirma mediante `useUpdateReservationPlaces` y `retainedPlacesSchema`. La accion `Cancelar` descarta la modificacion provisional, restaura la cantidad confirmada y devuelve el foco al selector, sin actualizar ni cancelar la reserva.
 
 La cantidad confirmada proviene de la API y el borrador depende de su version. Una actualizacion externa invalida la revision anterior. Se evitan duplicados durante el procesamiento; exito sincroniza cantidad y disponibilidad con los hooks existentes. Los errores mantienen la reserva confirmada y ofrecen revision o reintento segun el conflicto. No se agregan actualizaciones optimistas.
 
 `reservation-error.tsx` centraliza mensajes locales por codigo para inscripcion, modificacion y cancelacion propia. Muestra icono, tratamiento semantico de error y explicacion accionable; el conflicto diario ofrece `Ver mis partidos`. Los errores inesperados conservan el mensaje seguro del cliente HTTP. No modifica contratos, autenticacion, cancelacion, lista de espera ni reglas del servidor.
 
 Validacion del resultado aprobado: lint y tipos del repositorio; build web y API; 322 pruebas unitarias de frontend, 91 de backend, 50 focalizadas incluidas en la suite web y seis escenarios de navegador con API/PostgreSQL aislados. Se verificaron inscripcion, restauracion provisional, confirmacion, reduccion hasta uno, cancelacion, recuperacion ante error, recarga de sesion, cupos protegidos y gestion del organizador. La revision visual cubre 375 y 1440 px en temas claro y oscuro, sin desbordamientos. La aprobacion visual y autorizacion de commits se recibieron el 4 de diciembre de 2026.
+
+### Confirmaciones propias (UI-POST-04.3)
+
+La revision usa el titulo `Confirmá la modificación` y compara horizontalmente reserva actual y nueva reserva, con cantidades reales, singular/plural y flecha decorativa. La nueva cantidad utiliza el acento del detalle. Mientras se revisa, la cantidad confirmada se muestra como salida de solo lectura; el Pill Stepper editable conserva sus controles y limites originales.
+
+Las consecuencias se agrupan en un aviso discreto con icono. La aclaracion del titular conserva su contenido con jerarquia secundaria. Las acciones de confirmar y cancelar la modificacion se apilan a todo el ancho, con separacion uniforme. `onCancel` descarta el borrador; `onClose` mantiene los cierres internos existentes por recarga o cantidad sin cambios. Confirmar conserva validacion, payload, manejo de errores y restricciones existentes.
+
+`CancelReservation` presenta la confirmacion de cancelacion total dentro de un contenedor con padding, borde y esquinas redondeadas. Reutiliza los estilos locales del aviso y de las acciones verticales. Mantiene textos, foco, bloqueo durante el envio, reintento, acciones `Confirmar cancelación`/`Volver` y permisos. No modifica la cancelacion del organizador.
+
+### Historial propio (UI-POST-05)
+
+`ReservationHistory` agrupa cada registro con fondo suave, borde y espaciado local. La primera fila alinea estado con icono semantico y cantidad; la segunda alinea fecha secundaria y `Ver bajas`, con distribucion flexible en mobile. Conserva fecha de cancelacion, motivo y todos los datos anteriores. `Ver bajas` mantiene condiciones, consulta diferida y manejadores, con accion compacta, icono y chevron de expansion. `ReservationCancellations` mejora separacion y alineacion de los movimientos.
+
+Ambos listados reutilizan las clases locales de paginacion compacta de UI-POST-03: chevrons de 44 x 44 px, etiquetas accesibles, controles centrados y estados deshabilitados. Se muestra `Página X de Y` usando los totales existentes cuando son validos y `Página X` en otro caso. No existe un componente compartido compatible que extraer; no se refactoriza la paginacion general. No cambian consultas, contratos, orden, tamanos de pagina, privacidad ni comportamiento del acordeon principal.
+
+La validacion incluye pruebas de componentes del historial, movimientos y panel, y seis escenarios Chromium con API/PostgreSQL aislados. Se verificaron vacios, estados, bajas, paginacion, foco, cancelacion del borrador sin mutacion, confirmacion, errores y cancelacion total. Las capturas cubren 375 y 1440 px en temas claro y oscuro, sin desbordamientos. Tambien se ejecutaron lint, tipos y build. El usuario aprobo los ajustes y solicito los commits el 5 de diciembre de 2026. No se modifican contratos ni backend y no se despliega a produccion.
 
 ### Historial y pruebas
 

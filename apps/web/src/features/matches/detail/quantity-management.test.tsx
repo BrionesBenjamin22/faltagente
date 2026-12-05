@@ -152,7 +152,7 @@ it("paginates private movements with quantities and renders organizer reasons as
   expect(await screen.findByText("<img onerror=alert(1)>")).toBeInTheDocument();
   expect(screen.getByText("Reducción de lugares")).toBeInTheDocument();
   expect(document.querySelector("img")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+  fireEvent.click(screen.getByRole("button", { name: "Página siguiente" }));
   expect(await screen.findByText("Cancelación total")).toBeInTheDocument();
   expect(cancellations).toHaveBeenLastCalledWith("match", "reservation", 2);
 });

@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, ChevronDown, ChevronUp, CircleX } from "lucide-react";
+import { AlertCircle, ArrowRight, CheckCircle2, ChevronDown, ChevronUp, CircleX, Info } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { useSession } from "@/features/auth/session";
 import { ApiError, errorMessage } from "@/lib/http";
@@ -77,10 +77,10 @@ function ReservationControls({ match, userId, onCancelled, onBooked }: { match: 
       <div className={styles.ownReservation}>
         <div role="status" className={styles.confirmedStatus}>
           <span className={styles.confirmedHeading}><CheckCircle2 aria-hidden="true" /><strong>Inscripción confirmada</strong></span>
-          <div className={styles.confirmedDetails}><div><strong>Lugares reservados</strong><span>Titular: Vos</span></div><QuantityStepper id="reduce-own-reservation" value={isReviewing ? mine.data.places : selectedPlaces} min={1} max={mine.data.places} disabled={!isActive || cancelling || isReviewing || booking.isPending} onChange={value => setPendingPlaces({ version: mine.data!.version, places: value })} label="Lugares reservados" increaseLabel="Aumentar lugares reservados" decreaseLabel="Reducir lugares reservados" /></div>
+          <div className={styles.confirmedDetails}><div><strong>Lugares reservados</strong><span>Titular: Vos</span></div>{isReviewing ? <output className={styles.quantityValue} aria-label={`${mine.data.places} ${mine.data.places === 1 ? "lugar reservado" : "lugares reservados"}`}>{mine.data.places}</output> : <QuantityStepper id="reduce-own-reservation" value={selectedPlaces} min={1} max={mine.data.places} disabled={!isActive || cancelling || isReviewing || booking.isPending} onChange={value => setPendingPlaces({ version: mine.data!.version, places: value })} label="Lugares reservados" increaseLabel="Aumentar lugares reservados" decreaseLabel="Reducir lugares reservados" />}</div>
           {!isReviewing && isActive && selectedPlaces !== mine.data.places ? <button type="button" id="modify-own-reservation" className={`button ${styles.modifyReservationButton}`} disabled={cancelling} onClick={() => setReviewingVersion(mine.data!.version)}>Modificar reserva</button> : null}
         </div>
-        {isReviewing && isActive ? <OwnReservationChange reservation={mine.data} places={selectedPlaces} userId={userId} organizerId={match.organizer.id} onReload={async () => { const result = await mine.refetch(); if (result.isError) throw result.error; setPendingPlaces(result.data && selectedPlaces < result.data.places ? { version: result.data.version, places: selectedPlaces } : null); }} onClose={() => { setReviewingVersion(null); requestAnimationFrame(() => document.getElementById("reduce-own-reservation")?.focus()); }} onSuccess={message => { setReviewingVersion(null); setPendingPlaces(null); setQuantityFeedback(message); }} /> : null}
+        {isReviewing && isActive ? <OwnReservationChange reservation={mine.data} places={selectedPlaces} userId={userId} organizerId={match.organizer.id} onReload={async () => { const result = await mine.refetch(); if (result.isError) throw result.error; setPendingPlaces(result.data && selectedPlaces < result.data.places ? { version: result.data.version, places: selectedPlaces } : null); }} onCancel={() => { setPendingPlaces(null); setReviewingVersion(null); requestAnimationFrame(() => document.getElementById("reduce-own-reservation")?.focus()); }} onClose={() => { setReviewingVersion(null); requestAnimationFrame(() => document.getElementById("reduce-own-reservation")?.focus()); }} onSuccess={message => { setReviewingVersion(null); setPendingPlaces(null); setQuantityFeedback(message); }} /> : null}
         {!isReviewing && quantityFeedback ? <p className={styles.reservationSuccess} role="status" ref={quantityResult} tabIndex={-1}><CheckCircle2 aria-hidden="true" />{quantityFeedback}</p> : null}
       </div>
       {isActive && !isReviewing ? <>
@@ -129,7 +129,7 @@ function QuantityStepper({ id, value, min, max, disabled, onChange, label, incre
   </div>;
 }
 
-function OwnReservationChange({ reservation, places, userId, organizerId, onReload, onClose, onSuccess }: { reservation: Reservation; places: number; userId: string; organizerId: string; onReload: () => Promise<void>; onClose: () => void; onSuccess: (message: string) => void }) {
+function OwnReservationChange({ reservation, places, userId, organizerId, onReload, onClose, onCancel, onSuccess }: { reservation: Reservation; places: number; userId: string; organizerId: string; onReload: () => Promise<void>; onClose: () => void; onCancel: () => void; onSuccess: (message: string) => void }) {
   const mutation = useUpdateReservationPlaces(userId, reservation.matchId, organizerId, false);
   const session = useSession();
   const [feedback, setFeedback] = useState("");
@@ -162,11 +162,16 @@ function OwnReservationChange({ reservation, places, userId, organizerId, onRelo
   }
   const released = reservation.places - places;
   return <section className={`${styles.section} ${styles.ownReservationReview}`} aria-labelledby="own-reservation-change-heading">
-    <h3 id="own-reservation-change-heading" ref={heading} tabIndex={-1}>Modificar reserva</h3>
-    <p>Vas a pasar de {reservation.places} {reservation.places === 1 ? "lugar" : "lugares"} a {places} {places === 1 ? "lugar" : "lugares"}. Se liberarán {released} {released === 1 ? "lugar" : "lugares"} y podrán asignarse a la lista de espera.</p>
-    <p>La reserva conserva al menos el lugar del titular. Para dejarla en cero, cancelá toda la reserva.</p>
+    <h3 id="own-reservation-change-heading" ref={heading} tabIndex={-1}>Confirmá la modificación</h3>
+    <div className={styles.reservationChangeSummary}>
+      <dl><dt>Reserva actual</dt><dd><strong>{reservation.places}</strong><span>{reservation.places === 1 ? "lugar" : "lugares"}</span></dd></dl>
+      <ArrowRight aria-hidden="true" />
+      <dl className={styles.reservationChangeNew}><dt>Nueva reserva</dt><dd><strong>{places}</strong><span>{places === 1 ? "lugar" : "lugares"}</span></dd></dl>
+    </div>
+    <div className={styles.reservationChangeInfo}><Info aria-hidden="true" /><p>Se liberarán {released} {released === 1 ? "lugar" : "lugares"} y podrán asignarse a la lista de espera.</p></div>
+    <p className={styles.reservationChangeHint}>La reserva conserva al menos el lugar del titular. Para dejarla en cero, cancelá toda la reserva.</p>
     {feedback ? <div className={styles.reservationError} role="alert"><AlertCircle aria-hidden="true" /><p>{feedback}</p></div> : null}
-    {conflict ? <><p>La reserva cambió. Recargá y revisá sus lugares antes de continuar.</p><button type="button" className="button secondary" disabled={reloading} onClick={() => void reload()}>{reloading ? "Recargando…" : "Recargar reserva"}</button></> : <div className="actions"><button type="button" className="button" disabled={mutation.isPending} onClick={() => void confirm()}>{mutation.isPending ? "Guardando…" : "Confirmar modificación"}</button><button type="button" className="button secondary" disabled={mutation.isPending} onClick={onClose}>Volver a editar</button></div>}
+    {conflict ? <><p>La reserva cambió. Recargá y revisá sus lugares antes de continuar.</p><button type="button" className="button secondary" disabled={reloading} onClick={() => void reload()}>{reloading ? "Recargando…" : "Recargar reserva"}</button></> : <div className={styles.reservationChangeActions}><button type="button" className="button" disabled={mutation.isPending} onClick={() => void confirm()}>{mutation.isPending ? "Guardando…" : "Confirmar modificación"}</button><button type="button" className="button secondary" disabled={mutation.isPending} onClick={onCancel}>Cancelar</button></div>}
   </section>;
 }
 

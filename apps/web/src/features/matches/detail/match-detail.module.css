@@ -133,6 +133,23 @@
 .quantityButtons svg { width:18px; height:18px; }
 .modifyReservationButton { width:100%; margin-top:12px; }
 .ownReservationReview { border-top:1px solid var(--detail-border); margin-top:0; padding:14px 15px 15px; }
+.ownReservationReview h3 { margin:0 0 18px; }
+.reservationChangeSummary { display:grid; grid-template-columns:minmax(0,1fr) 20px minmax(0,1fr); align-items:center; gap:12px; margin:0 0 18px; }
+.reservationChangeSummary dl { margin:0; min-width:0; }
+.reservationChangeSummary dt { color:var(--detail-muted); font-size:.8rem; }
+.reservationChangeSummary dd { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; margin:6px 0 0; font-size:.85rem; }
+.reservationChangeSummary strong { font-size:1.8rem; line-height:1.15; font-variant-numeric:tabular-nums; }
+.reservationChangeSummary>svg { width:20px; height:20px; color:var(--detail-muted); }
+.reservationChangeNew dd { color:var(--detail-accent); }
+.reservationChangeInfo { display:flex; align-items:flex-start; gap:9px; padding:12px; border-radius:10px; background:var(--detail-soft); color:var(--detail-muted); font-size:.82rem; line-height:1.5; }
+.reservationChangeInfo>svg { width:18px; height:18px; flex:none; margin-top:2px; }
+.reservationChangeInfo p { margin:0; }
+.reservationChangeHint { margin:12px 0 0; color:var(--detail-muted); font-size:.8rem; line-height:1.5; }
+.reservationChangeActions { display:grid; gap:10px; margin-top:20px; }
+.reservationChangeActions button { width:100%; min-height:44px; }
+.reservationCancellation { margin-top:14px; padding:16px; border:1px solid var(--detail-border); border-radius:14px; background:var(--detail-surface); }
+.reservationCancellation h2 { display:flex; align-items:center; gap:8px; margin:0 0 16px; font-size:1rem; font-weight:750; line-height:1.4; }
+.reservationCancellation h2 svg { width:20px; height:20px; flex:none; color:var(--danger); }
 .cancelButton { display:flex; align-items:center; justify-content:center; gap:8px; width:100%; min-height:42px; margin:11px 0 0; padding:8px 12px; border:1px solid color-mix(in srgb,var(--danger) 22%,var(--detail-border)); border-radius:11px; background:transparent; color:var(--danger); font-size:.8rem; }
 .cancelButton:hover:not(:disabled) { border-color:var(--danger); background:color-mix(in srgb,var(--danger) 7%,var(--detail-surface)); color:var(--danger); }
 .cancelButton:focus-visible { outline:3px solid var(--focus); outline-offset:3px; }
@@ -160,6 +177,31 @@
 .section { padding-top:18px; }
 .reservationTextarea { width:100%; min-height:100px; resize:vertical; }
 .reservationReason { white-space:pre-wrap; overflow-wrap:anywhere; }
+.reservationHistoryList { display:grid; gap:12px; list-style:none; padding:0; margin:16px 0 0; }
+.reservationHistoryItem { min-width:0; padding:12px 14px; border:1px solid var(--detail-border); border-radius:12px; background:color-mix(in srgb,var(--detail-soft) 48%,var(--detail-surface)); font-size:.85rem; line-height:1.5; }
+.reservationHistoryItem p { margin:0; }
+.reservationHistoryItem>p { margin-top:8px; }
+.historyStatusRow { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:12px; }
+.historyConfirmed,.historyCancelled { display:flex; align-items:flex-start; gap:7px; min-width:0; }
+.historyConfirmed { color:var(--success); }
+.historyCancelled { color:var(--danger); }
+.historyConfirmed svg,.historyCancelled svg { width:18px; height:18px; flex:none; margin-top:1px; }
+.historyPlaces { color:var(--detail-copy); text-align:right; white-space:nowrap; font-weight:700; }
+.historyDateRow { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; column-gap:12px; row-gap:2px; margin-top:6px; }
+.historyDate { display:flex; align-items:center; gap:6px; color:var(--detail-muted); font-size:.78rem; line-height:1.5; }
+.historyDate svg { width:15px; height:15px; flex:none; }
+.historyAction { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:44px; margin-left:auto; padding:6px 8px; border:1px solid transparent; border-radius:8px; background:transparent; color:var(--detail-muted); font-size:.78rem; font-weight:600; cursor:pointer; }
+.historyAction:hover:not(:disabled) { background:var(--detail-soft); color:var(--detail-copy); }
+.historyAction:focus-visible { outline:3px solid var(--focus); outline-offset:3px; }
+.historyAction:disabled { opacity:.45; cursor:not-allowed; }
+.historyAction svg { width:16px; height:16px; flex:none; }
+.historyCancellations { border-top:1px solid var(--detail-border); margin-top:10px; padding-top:12px; }
+.historyCancellations h3 { margin:0 0 10px; font-size:.86rem; }
+.historyCancellations>.historyAction { display:flex; margin-top:8px; }
+.historyMovements { display:grid; gap:10px; list-style:none; padding:0; margin:0; }
+.historyMovements li { display:grid; gap:5px; min-width:0; }
+.historyMovements li+li { border-top:1px solid var(--detail-border); padding-top:10px; }
+.historyPagination>span { min-width:0; }
 /* Keep the brand's dark green hero distinct from the airy light palette. */
 :global(html[data-theme="dark"]) .article { --detail-soft:#213e2c; }
 :global(html[data-theme="dark"]) .hero { background:radial-gradient(circle at 84% 40%,#205b3d 0%,transparent 46%),linear-gradient(117deg,#0b3022 4%,#12452c 64%,#14422e); color:#f1ffef; border-color:#30644b; box-shadow:0 18px 50px rgba(0,12,6,.2); }

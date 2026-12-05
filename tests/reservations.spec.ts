@@ -1,8 +1,31 @@
 import { randomUUID } from 'node:crypto';
+import type { Page, Locator } from '@playwright/test';
 import { test, expect, api, prismaFixture, hashFixturePassword } from './support/harness';
 import { expectNoAuditSections, trackChangeHistoryRequests } from './support/audit';
 
 const password = 'Reservation browser password 123!';
+
+async function checkHistoryLayout(page: Page, history: Locator, state: string) {
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    for (const width of [375, 1440]) {
+      await page.setViewportSize({ width, height: 1000 });
+      await history.scrollIntoViewIfNeeded();
+      expect(await history.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      const pagination = history.getByRole('navigation', { name: 'Paginación del historial de reservas', exact: true });
+      if (await pagination.count()) {
+        const parent = await pagination.boundingBox();
+        const previous = await pagination.getByRole('button', { name: 'Página anterior' }).boundingBox();
+        const next = await pagination.getByRole('button', { name: 'Página siguiente' }).boundingBox();
+        expect(parent).not.toBeNull();
+        expect(previous?.width).toBe(44);
+        expect(next?.height).toBe(44);
+        expect(Math.abs((previous!.x + next!.x + next!.width) / 2 - (parent!.x + parent!.width / 2))).toBeLessThan(2);
+      }
+      await history.screenshot({ path: `test-results/history-${state}-${theme}-${width}.png` });
+    }
+  }
+}
 
 test('reserves, cancels with recovery, reopens places and preserves paginated private history', async ({ page, context }) => {
   test.setTimeout(120_000);
@@ -37,11 +60,25 @@ test('reserves, cancels with recovery, reopens places and preserves paginated pr
     await page.getByRole('button', { name: 'Ingresar', exact: true }).click();
     await expect.poll(() => new URL(page.url()).pathname).toBe('/');
     await page.goto(`/partidos/${matchId}`);
+    const activity = page.getByRole('region', { name: 'Tu actividad en este partido', exact: true });
+    const history = activity.getByRole('region', { name: 'Historial de reservas', exact: true });
+    await expect(activity.locator('details')).not.toHaveAttribute('open', '');
+    await activity.locator('summary').click();
+    await expect(history.getByText('Todavía no tenés reservas en este partido.')).toBeVisible();
+    await checkHistoryLayout(page, history, 'empty');
+    await activity.locator('summary').click();
+    await expect(history).not.toBeVisible();
     await page.getByRole('button', { name: 'Aumentar cantidad de lugares', exact: true }).click();
     const confirmation = page.waitForResponse(response => response.url() === `${api}/matches/${matchId}/reservations` && response.request().method() === 'POST');
     await page.getByRole('button', { name: 'Inscribirme', exact: true }).click();
     expect((await confirmation).status()).toBe(201);
     await expect(page.getByText('Inscripción confirmada', { exact: true })).toBeVisible();
+    await expect(history.getByText('Confirmada', { exact: true })).toBeVisible();
+    await checkHistoryLayout(page, history, 'confirmed');
+    await history.getByRole('button', { name: 'Ver bajas', exact: true }).click();
+    await expect(history.getByText('Esta reserva no tiene bajas registradas.')).toBeVisible();
+    await history.getByRole('button', { name: 'Cerrar bajas', exact: true }).click();
+    await expect(history.getByRole('button', { name: 'Ver bajas', exact: true })).toBeFocused();
     await expectNoAuditSections(page);
     await expect(page.getByText('1 lugar disponible', { exact: true })).toBeVisible();
     await page.reload();
@@ -59,6 +96,18 @@ test('reserves, cancels with recovery, reopens places and preserves paginated pr
     await cancelButton.click();
     await expect(cancellation).toContainText('2 lugares');
     await expect(cancellation.getByRole('textbox')).toHaveCount(0);
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+      for (const width of [375, 1440]) {
+        await page.setViewportSize({ width, height: 1000 });
+        expect(await cancellation.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+        const confirm = await cancellation.getByRole('button', { name: 'Confirmar cancelación' }).boundingBox();
+        const back = await cancellation.getByRole('button', { name: 'Volver', exact: true }).boundingBox();
+        expect(confirm!.width).toBeCloseTo(back!.width, 0);
+        expect(back!.y - confirm!.y - confirm!.height).toBeGreaterThanOrEqual(10);
+        await cancellation.screenshot({ path: `test-results/reservation-cancel-${theme}-${width}.png` });
+      }
+    }
     await cancellation.getByRole('button', { name: 'Volver', exact: true }).click();
     await expect(cancellation).toHaveCount(0);
     expect(await db.reservation.count({ where: { userId: player.id, matchId, status: 'CONFIRMED' } })).toBe(1);
@@ -81,7 +130,6 @@ test('reserves, cancels with recovery, reopens places and preserves paginated pr
     await expect(page).toHaveURL(new RegExp(`/partidos/${matchId}$`));
     await expect(page.getByText('3 lugares disponibles', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Inscribirme', exact: true })).toBeVisible();
-    const history = page.getByRole('region', { name: 'Historial de reservas', exact: true });
     await expect(history.getByText('Cancelaste tu reserva', { exact: true })).toBeVisible();
     const firstReservation = await db.reservation.findFirstOrThrow({ where: { userId: player.id, matchId } });
     expect(firstReservation).toMatchObject({ status: 'CANCELLED', cancellationReason: null, places: 2 });
@@ -113,13 +161,20 @@ test('reserves, cancels with recovery, reopens places and preserves paginated pr
     expect(await db.participation.count({ where: { userId: player.id, matchId } })).toBe(1);
     await expect(history.getByText('Cancelaste tu reserva', { exact: true })).toHaveCount(3);
     const pagination = page.getByRole('navigation', { name: 'Paginación del historial de reservas', exact: true });
-    await pagination.getByRole('button', { name: 'Siguiente', exact: true }).click();
+    await pagination.getByRole('button', { name: 'Página siguiente', exact: true }).click();
     await expect(history.getByText('Cancelaste tu reserva', { exact: true })).toHaveCount(1);
-    await expect(pagination.getByRole('button', { name: 'Siguiente', exact: true })).toBeDisabled();
-    await pagination.getByRole('button', { name: 'Anterior', exact: true }).click();
+    await expect(pagination.getByRole('button', { name: 'Página siguiente', exact: true })).toBeDisabled();
+    await pagination.getByRole('button', { name: 'Página anterior', exact: true }).click();
     await expect(history.getByText('Cancelaste tu reserva', { exact: true })).toHaveCount(3);
     await expectNoAuditSections(page);
     expect(historyRequests).toEqual([]);
+    const movementsAction = history.getByRole('button', { name: 'Ver bajas', exact: true }).first();
+    await movementsAction.click();
+    await expect(movementsAction).toHaveAttribute('aria-expanded', 'true');
+    await expect(history.getByText('Cancelación total', { exact: true })).toBeVisible();
+    await checkHistoryLayout(page, history, 'multiple-with-cancellations');
+    await history.getByRole('button', { name: 'Cerrar bajas', exact: true }).click();
+    await expect(movementsAction).toBeFocused();
   } finally {
     if (matchId) {
       await db.reservation.deleteMany({ where: { matchId } });

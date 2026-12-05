@@ -173,10 +173,32 @@ test('holder edits confirmed reservation quantity with a provisional stepper and
     await expect(page.getByRole('button', { name: 'Modificar reserva', exact: true })).toHaveCount(0);
     await stepDown.click();
     await page.getByRole('button', { name: 'Modificar reserva', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Modificar reserva', exact: true })).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'Confirmá la modificación', exact: true })).toBeFocused();
+    const review = page.getByRole('region', { name: 'Confirmá la modificación', exact: true });
+    await expect(page.getByRole('spinbutton', { name: 'Lugares reservados' })).toHaveCount(0);
+    await expect(stepDown).toHaveCount(0);
+    await expect(stepUp).toHaveCount(0);
+    await expect(review.getByText('Reserva actual').locator('..')).toContainText('6');
+    await expect(review.getByText('Nueva reserva').locator('..')).toContainText('5');
+    for (const width of [375, 1440]) {
+      for (const theme of ['light', 'dark']) {
+        await page.setViewportSize({ width, height: 1000 });
+        await page.locator('html').evaluate((element, value) => { element.dataset.theme = value; }, theme);
+        expect(await review.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+        const primary = await review.getByRole('button', { name: 'Confirmar modificación' }).boundingBox();
+        const secondary = await review.getByRole('button', { name: 'Cancelar' }).boundingBox();
+        expect(primary!.width).toBeCloseTo(secondary!.width, 0);
+        expect(secondary!.y - primary!.y - primary!.height).toBeGreaterThanOrEqual(10);
+        await page.locator('[class*="ownReservation"]').first().screenshot({ path: `test-results/reservation-review-${theme}-${width}.png` });
+      }
+    }
     await expect(page.getByText(/Se liberar.n 1 lugar/)).toBeVisible();
     expect(updates).toBe(0);
-    await page.getByRole('button', { name: 'Volver a editar', exact: true }).click();
+    await page.getByRole('button', { name: 'Cancelar', exact: true }).click();
+    await expect(page.getByRole('spinbutton', { name: 'Lugares reservados' })).toHaveAttribute('aria-valuenow', '6');
+    expect(updates).toBe(0);
+    expect(await (await context.request.get(`${api}/matches/${data.match.id}/reservations/me`)).json()).toMatchObject({ places: 6 });
+    await stepDown.click();
     await page.getByRole('button', { name: 'Modificar reserva', exact: true }).click();
     await page.getByRole('button', { name: /Confirmar modificaci.n/ }).click();
     await expect(page.getByText('Lugares reducidos correctamente.')).toBeVisible();
@@ -191,7 +213,8 @@ test('holder edits confirmed reservation quantity with a provisional stepper and
       const modify = page.getByRole('button', { name: 'Modificar reserva', exact: true });
       await expect(modify).toBeEnabled();
       await modify.click();
-      await expect(page.getByRole('heading', { name: 'Modificar reserva', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Confirmá la modificación', exact: true })).toBeVisible();
+      await expect(review.getByText('Nueva reserva').locator('..')).toContainText(`${remaining}${remaining === 1 ? 'lugar' : 'lugares'}`);
       await page.getByRole('button', { name: /Confirmar modificaci.n/ }).click();
       await expect(page.getByRole('spinbutton', { name: 'Lugares reservados' })).toHaveAttribute('aria-valuenow', String(remaining));
       await expect(page.getByText(/Cambio pendiente/)).toHaveCount(0);
@@ -202,7 +225,7 @@ test('holder edits confirmed reservation quantity with a provisional stepper and
     await page.getByRole('button', { name: 'Ver bajas', exact: true }).click();
     const movements = page.getByRole('region', { name: 'Bajas de la reserva', exact: true });
     await expect(movements.getByText(/Reducci.n de lugares/, { exact: true })).toHaveCount(3);
-    await movements.getByRole('button', { name: 'Siguiente', exact: true }).click();
+    await movements.getByRole('button', { name: 'Página siguiente', exact: true }).click();
     await expect(movements.getByText(/Reducci.n de lugares/, { exact: true })).toHaveCount(2);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.setViewportSize({ width: 375, height: 812 });
