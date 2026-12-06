@@ -5,7 +5,7 @@ Implementación en `feature/cd-releases`. La activación productiva permanece pe
 ## Flujo implementado
 
 - CI conserva sus verificaciones y agrega empaquetado Linux de Functions, revisión del ZIP, smoke descartable y manifiesto con SHA, ejecución CI y checksum.
-- `production-release.yml` selecciona el commit de `main` y su ejecución CI exitosa. La versión se calcula a partir de commits no merge: `feat` y cambios incompatibles en `0.x` incrementan minor; los restantes incrementan patch.
+- `production-release.yml` obtiene primero `main` mediante checkout sin persistir credenciales, para disponer de la política local que valida el candidato. Después de comprobar el CI exitoso de ese commit exacto, conserva un segundo checkout del SHA validado. Esto evita importar scripts ausentes en un runner limpio sin ejecutar código del candidato antes de validarlo. `scripts/ci/release-checkout.test.mjs` cubre ese orden y el rechazo de ejecuciones de PR, commits distintos, otras ramas y CI fallidos. La versión se calcula a partir de commits no merge: `feat` y cambios incompatibles en `0.x` incrementan minor; los restantes incrementan patch.
 - `deploy-production.yml` serializa las operaciones con `falta-gente-production`, prepara Vercel sin dominio, verifica Azure/Neon/Key Vault y migraciones, publica la API, promueve web y observa diez minutos antes de publicar la release.
 - `production-rollback.yml` permite seleccionar una release publicada o recuperar una operación interrumpida. No restaura datos ni revierte migraciones.
 - El registro privado usa escrituras condicionales por ETag. Una aplicación saludable cuya release no pudo publicarse conserva un estado pendiente para reintentar esa publicación sin volver a desplegar.
