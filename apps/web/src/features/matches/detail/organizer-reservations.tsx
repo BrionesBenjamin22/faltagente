@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { CheckCircle2, ChevronLeft, ChevronRight, CircleX, UserRound } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { ApiError, errorMessage } from "@/lib/http";
 import { useSession } from "@/features/auth/session";
@@ -20,15 +21,17 @@ export function OrganizerReservations({ userId, matchId, canCancel = false }: { 
   useEffect(() => { if (feedback) result.current?.focus(); }, [feedback]);
   return <section className={styles.section} aria-labelledby="organizer-reservations-heading">
     <h2 id="organizer-reservations-heading">Reservas confirmadas</h2>
-    {feedback ? <p className="notice" role="status" ref={result} tabIndex={-1}>{feedback}</p> : null}
-    {query.isPending ? <p role="status">Cargando reservas confirmadas…</p> : query.isError ? <><p className="error" role="alert">{errorMessage(query.error)}</p><button type="button" className="button secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>Reintentar reservas confirmadas</button></> : query.data.items.length ? <ul className="history-list">{query.data.items.map(reservation => <li key={reservation.id}>
-      <p><strong>Titular: {reservation.holder.name}</strong></p><p>{reservation.places} {reservation.places === 1 ? "lugar reservado" : "lugares reservados"}</p>
-      {canCancel ? <button type="button" id={`organizer-cancel-${reservation.id}`} className="button secondary" disabled={!!selected} onClick={() => { setAction("cancel"); setFeedback(""); setSelected(reservation); }}>Cancelar reserva de {reservation.holder.name}</button> : null}
-      {canCancel && reservation.places > 1 ? <button type="button" id={`organizer-reduce-${reservation.id}`} className="button secondary" disabled={!!selected} onClick={() => { setAction("reduce"); setFeedback(""); setSelected(reservation); }}>Reducir lugares de {reservation.holder.name}</button> : null}
+    {feedback ? <p className={styles.reservationSuccess} role="status" ref={result} tabIndex={-1}><CheckCircle2 aria-hidden="true" />{feedback}</p> : null}
+    {query.isPending ? <p role="status">Cargando reservas confirmadas…</p> : query.isError ? <><p className="error" role="alert">{errorMessage(query.error)}</p><button type="button" className="button secondary" disabled={query.isFetching} onClick={() => void query.refetch()}>Reintentar reservas confirmadas</button></> : query.data.items.length ? <ul className={styles.confirmedReservations}>{query.data.items.map(reservation => <li key={reservation.id} className={styles.confirmedReservation}>
+      <div className={styles.reservationHolder}><UserRound aria-hidden="true" /><div><strong>{reservation.holder.name}</strong><span>{reservation.places} {reservation.places === 1 ? "lugar reservado" : "lugares reservados"}</span></div></div>
+      <div className={styles.reservationActions}>
+      {canCancel ? <button type="button" id={`organizer-cancel-${reservation.id}`} className={`button secondary ${styles.cancelReservation}`} aria-label={`Cancelar reserva de ${reservation.holder.name}`} disabled={!!selected} onClick={() => { setAction("cancel"); setFeedback(""); setSelected(reservation); }}><CircleX aria-hidden="true" />Cancelar reserva</button> : null}
+      {canCancel && reservation.places > 1 ? <button type="button" id={`organizer-reduce-${reservation.id}`} className={`button secondary ${styles.reservationAction}`} disabled={!!selected} onClick={() => { setAction("reduce"); setFeedback(""); setSelected(reservation); }}>Reducir lugares de {reservation.holder.name}</button> : null}
+      </div>
     </li>)}</ul> : <p>Todavía no hay reservas confirmadas.</p>}
     {selected && action === "cancel" ? <OrganizerReservationCancellation key={selected.id} reservation={selected} userId={userId} onClose={() => { const triggerId = `organizer-cancel-${selected.id}`; setSelected(null); requestAnimationFrame(() => document.getElementById(triggerId)?.focus()); }} onSuccess={() => { setSelected(null); setFeedback("Reserva cancelada correctamente."); }} onReload={async () => { const result = await query.refetch(); if (result.isError) throw result.error; }} /> : null}
     {selected && action === "reduce" ? <QuantityManagement key={selected.id} reservation={selected} userId={userId} organizerId={userId} isOrganizer onClose={() => { const triggerId = `organizer-reduce-${selected.id}`; setSelected(null); requestAnimationFrame(() => document.getElementById(triggerId)?.focus()); }} onSuccess={message => { setSelected(null); setFeedback(message); }} onReload={async () => { const result = await query.refetch(); if (result.isError) throw result.error; }} /> : null}
-    {page > 1 || query.data?.items.length ? <nav className="actions" aria-label="Paginación de reservas confirmadas"><button type="button" className="button secondary" disabled={page === 1 || query.isFetching} onClick={() => setPage(current => current - 1)}>Anterior</button><span aria-live="polite">Página {page}</span><button type="button" className="button secondary" disabled={!query.data?.hasMore || query.isFetching || query.isError} onClick={() => setPage(current => current + 1)}>Siguiente</button></nav> : null}
+    {page > 1 || query.data?.items.length ? <nav className={styles.reservationPagination} aria-label="Paginación de reservas confirmadas"><button type="button" className={`button secondary ${styles.paginationButton}`} aria-label="Página anterior" disabled={page === 1 || query.isFetching} onClick={() => setPage(current => current - 1)}><ChevronLeft aria-hidden="true" /></button><span aria-live="polite">{query.data && Number.isSafeInteger(query.data.total) && query.data.total >= 0 && Number.isSafeInteger(query.data.pageSize) && query.data.pageSize > 0 ? `Página ${page} de ${Math.max(1, Math.ceil(query.data.total / query.data.pageSize))}` : `Página ${page}`}</span><button type="button" className={`button secondary ${styles.paginationButton}`} aria-label="Página siguiente" disabled={!query.data?.hasMore || query.isFetching || query.isError} onClick={() => setPage(current => current + 1)}><ChevronRight aria-hidden="true" /></button></nav> : null}
   </section>;
 }
 

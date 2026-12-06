@@ -1,10 +1,11 @@
 "use client";
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authService } from "./service";
 import type { Session } from "./types";
 import { errorMessage } from "@/lib/http";
 import { NotificationProvider, useNotify } from "@/features/notifications/notifications";
+import { SESSION_RECOVERY_NOTICE_DURATION } from "./session-constants";
 const SessionContext = createContext<ReturnType<typeof useSessionState> | null>(null);
 export const sessionKey = ["session"] as const;
 function useSessionState() {
@@ -14,6 +15,11 @@ function useSessionState() {
   const [now, setNow] = useState(0);
   const [feedback, setFeedback] = useState("");
   const [pending, setPending] = useState(false);
+  const [recoveryNoticeVisible, setRecoveryNoticeVisible] = useState(false);
+  const [recoveryNoticeDeadline, setRecoveryNoticeDeadline] = useState(0);
+  const recoveryEpisode = useRef(false);
+  const recoveryDeadline = useRef(0);
+  const recoveryTimer = useRef<number | null>(null);
   const [homeLocation, setHomeLocation] = useState<{ owner: string; id: string } | null>(null);
   const expires = query.data?.accessExpiresAt ? Date.parse(query.data.accessExpiresAt) : 0;
   const warningSeconds = Number(process.env.NEXT_PUBLIC_SESSION_WARNING_SECONDS ?? "120");
@@ -28,9 +34,46 @@ function useSessionState() {
   const { refetch } = query;
   useEffect(() => { if (expired) void refetch(); }, [expired, refetch]);
   async function synchronize() { await client.invalidateQueries({ queryKey: sessionKey }); }
-  async function refresh() {
+  const session: Session | undefined = expired && query.data ? { ...query.data, authenticated: false, user: null } : query.data;
+  const recoveryAvailable = !session?.authenticated && !!session?.refreshAvailable;
+  useEffect(() => {
+    if (!recoveryAvailable) {
+      recoveryEpisode.current = false;
+      recoveryDeadline.current = 0;
+      return;
+    }
+
+    if (!recoveryEpisode.current) {
+      recoveryEpisode.current = true;
+      recoveryDeadline.current = Date.now() + SESSION_RECOVERY_NOTICE_DURATION;
+      setRecoveryNoticeDeadline(recoveryDeadline.current);
+      setRecoveryNoticeVisible(true);
+    }
+
+    const expire = () => {
+      const remaining = recoveryDeadline.current - Date.now();
+      if (remaining > 0) {
+        recoveryTimer.current = window.setTimeout(expire, remaining);
+      } else {
+        recoveryTimer.current = null;
+        setRecoveryNoticeVisible(false);
+      }
+    };
+    recoveryTimer.current = window.setTimeout(expire, Math.max(0, recoveryDeadline.current - Date.now()));
+    return () => {
+      if (recoveryTimer.current !== null) window.clearTimeout(recoveryTimer.current);
+      recoveryTimer.current = null;
+    };
+  }, [recoveryAvailable]);
+  async function refresh(recovery = false) {
     setPending(true); setFeedback("");
-    try { await authService.refresh(); await synchronize(); setFeedback("Sesión renovada correctamente."); }
+    try {
+      await authService.refresh();
+      await synchronize();
+      const message = "Sesión renovada correctamente.";
+      if (recovery) notify.success(message, { id: "session-recovery", duration: 3000 });
+      else setFeedback(message);
+    }
     catch (error) { await synchronize(); setFeedback(errorMessage(error)); }
     finally { setPending(false); }
   }
@@ -40,12 +83,16 @@ function useSessionState() {
     catch (error) { setFeedback(errorMessage(error)); }
     finally { setPending(false); }
   }
-  const session: Session | undefined = expired && query.data ? { ...query.data, authenticated: false, user: null } : query.data;
+  function dismissRecoveryNotice() {
+    if (recoveryTimer.current !== null) window.clearTimeout(recoveryTimer.current);
+    recoveryTimer.current = null;
+    setRecoveryNoticeVisible(false);
+  }
   const owner = session?.user?.id ?? "visitor";
   const selectedHomeLocation = homeLocation?.owner === owner ? homeLocation.id : session?.user?.primaryLocation?.id ?? "";
   function selectHomeLocation(id: string) { setHomeLocation({ owner, id }); }
   async function clearRevokedSession() { setHomeLocation(null); client.clear(); await refetch(); }
-  return { ...query, session, synchronize, refresh, logout, feedback, pending, now, expires, selectedHomeLocation, selectHomeLocation, clearRevokedSession };
+  return { ...query, session, synchronize, refresh, logout, feedback, pending, now, expires, selectedHomeLocation, selectHomeLocation, clearRevokedSession, recoveryNoticeVisible: recoveryAvailable && recoveryNoticeVisible, recoveryNoticeDeadline, dismissRecoveryNotice };
 }
 function SessionProvider({ children }: { children: ReactNode }) {
   const state = useSessionState();

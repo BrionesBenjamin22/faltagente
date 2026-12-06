@@ -91,8 +91,70 @@ it("removes the email URL token before explicit confirmation and sends it only i
   expect(window.location.hash).toBe("");
   expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/auth/email/verify"))).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Verificar email" }));
-  expect(await screen.findByText("Email verificado correctamente.")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "¡Email verificado!" })).toBeInTheDocument();
+  expect(screen.getByText("Tu dirección de email fue verificada correctamente")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Verificar email" })).not.toBeInTheDocument();
   expect(fetchMock.mock.calls.find(([url]) => url.endsWith("/auth/email/verify"))?.[1]).toMatchObject({ body: JSON.stringify({ token: "one-time" }), headers: { "X-CSRF-Token": "csrf" } });
+});
+it("rejects explicit confirmation when the email token is absent", async () => {
+  window.history.replaceState({}, "", "/auth/verify-email");
+  render(<Providers><EmailAction mode="verify" /></Providers>);
+  fireEvent.click(screen.getByRole("button", { name: "Verificar email" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Falta el enlace de confirmación.");
+  expect(fetchMock.mock.calls.some(([url]) => url.endsWith("/auth/email/verify"))).toBe(false);
+});
+it("shows verification success before session lookup and retries only the failed session lookup", async () => {
+  const base = fetchMock.getMockImplementation()!;
+  let sessionCalls = 0;
+  let releaseSession!: (response: Response) => void;
+  const sessionGate = new Promise<Response>(resolve => { releaseSession = resolve; });
+  fetchMock.mockImplementation(async (url: string, init: RequestInit = {}) => {
+    if (new URL(url).pathname.endsWith("/auth/session")) {
+      sessionCalls += 1;
+      if (sessionCalls === 2) return sessionGate;
+      if (sessionCalls === 3) return new Response(JSON.stringify({ ...current, authenticated: false, user: null }), { status: 200 });
+    }
+    return base(url, init);
+  });
+  window.history.replaceState({}, "", "/auth/verify-email#token=one-time");
+  render(<Providers><EmailAction mode="verify" /></Providers>);
+  await waitFor(() => expect(sessionCalls).toBe(1));
+  fireEvent.click(screen.getByRole("button", { name: "Verificar email" }));
+  expect(await screen.findByRole("heading", { name: /Email verificado!/ })).toBeInTheDocument();
+  expect(screen.getByText("Estamos comprobando tu sesión…")).toBeInTheDocument();
+  await act(async () => { releaseSession(new Response(JSON.stringify({ code: "UNAVAILABLE" }), { status: 503 })); await sessionGate; });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Intente nuevamente.");
+  fireEvent.click(screen.getByRole("button", { name: "Reintentar comprobación" }));
+  expect(await screen.findByRole("button", { name: "Ir a iniciar sesión" })).toBeEnabled();
+  expect(screen.getByText("Te redirigiremos a iniciar sesión en 3 segundos")).toBeInTheDocument();
+  expect(sessionCalls).toBe(3);
+  expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/auth/email/verify"))).toHaveLength(1);
+});
+it("does not let an old session lookup change a newly captured email link", async () => {
+  const base = fetchMock.getMockImplementation()!;
+  let sessionCalls = 0;
+  let releaseSession!: (response: Response) => void;
+  const sessionGate = new Promise<Response>(resolve => { releaseSession = resolve; });
+  fetchMock.mockImplementation(async (url: string, init: RequestInit = {}) => {
+    if (new URL(url).pathname.endsWith("/auth/session")) {
+      sessionCalls += 1;
+      if (sessionCalls === 2) return sessionGate;
+    }
+    return base(url, init);
+  });
+  window.history.replaceState({}, "", "/auth/verify-email#token=old-link");
+  render(<Providers><EmailAction mode="verify" /></Providers>);
+  await waitFor(() => expect(sessionCalls).toBe(1));
+  fireEvent.click(screen.getByRole("button", { name: "Verificar email" }));
+  expect(await screen.findByRole("heading", { name: /Email verificado!/ })).toBeInTheDocument();
+  expect(await screen.findByText("Estamos comprobando tu sesión…")).toBeInTheDocument();
+  act(() => { window.history.replaceState({}, "", "/auth/verify-email#token=new-link"); window.dispatchEvent(new HashChangeEvent("hashchange")); });
+  expect(await screen.findByRole("button", { name: "Verificar email" })).toBeEnabled();
+  await act(async () => { releaseSession(new Response(JSON.stringify(current), { status: 200 })); await sessionGate; });
+  expect(screen.queryByRole("heading", { name: /Email verificado!/ })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Verificar email" }));
+  expect(await screen.findByRole("heading", { name: /Email verificado!/ })).toBeInTheDocument();
+  expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/auth/email/verify")).map(([, init]) => JSON.parse(init.body as string).token)).toEqual(["old-link", "new-link"]);
 });
 it("shows the visitor landing and preserves public discovery without auth", async () => {
   current = { ...current, authenticated: false, user: null };
@@ -147,21 +209,21 @@ it("requires matching password confirmation then revokes the session and redirec
   expect(fetchMock.mock.calls.find(([url]) => url.endsWith("/auth/password/change"))?.[1].body).toBe(JSON.stringify({ currentPassword: "una contraseña previa", newPassword: "una contraseña nueva" }));
 });
 it("persists only the appearance preference and applies dark/light themes", () => {
-  localStorage.removeItem("hyt-theme-v1");
+  localStorage.removeItem("falta-gente-theme-v1");
   render(<Appearance />);
   fireEvent.click(screen.getByRole("radio", { name: "Oscuro" }));
   expect(document.documentElement.dataset.theme).toBe("dark");
-  expect(localStorage.getItem("hyt-theme-v1")).toBe("dark");
+  expect(localStorage.getItem("falta-gente-theme-v1")).toBe("dark");
   fireEvent.click(screen.getByRole("radio", { name: "Claro" }));
   expect(document.documentElement.dataset.theme).toBe("light");
   fireEvent.click(screen.getByRole("radio", { name: "Sistema" }));
   expect(screen.getByRole("radio", { name: "Sistema" })).toBeChecked();
-  localStorage.removeItem("hyt-theme-v1");
+  localStorage.removeItem("falta-gente-theme-v1");
 });
 it("keeps appearance usable when browser storage is blocked", () => {
   const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("Blocked"); });
   const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Blocked"); });
-  try { render(<Appearance />); fireEvent.click(screen.getByRole("radio", { name: "Oscuro" })); expect(document.documentElement.dataset.theme).toBe("dark"); expect(screen.getByRole("radio", { name: "Oscuro" })).toBeChecked(); } finally { get.mockRestore(); set.mockRestore(); }
+  try { render(<Appearance />); fireEvent.click(screen.getByRole("radio", { name: "Oscuro" })); expect(document.documentElement.dataset.theme).toBe("dark"); expect(screen.getByRole("radio", { name: "Oscuro" })).toBeChecked(); } finally { get.mockRestore(); set.mockRestore(); window.dispatchEvent(new StorageEvent("storage", { key: "falta-gente-theme-v1", newValue: null })); }
 });
 it("opens the account menu by keyboard and exposes only implemented destinations", async () => {
   render(<Providers><AccountMenu /></Providers>);
@@ -247,7 +309,7 @@ it.each(["reset", "verify"] as const)("captures a new %s link on the same page a
   expect(fetchMock.mock.calls.filter(([url]) => url.endsWith(endpoint))).toHaveLength(1);
   if (mode === "reset") { expect(screen.getByLabelText("Nueva contraseña")).toHaveValue(""); fireEvent.change(screen.getByLabelText("Nueva contraseña"), { target: { value: "contraseña nueva segura" } }); }
   fireEvent.click(screen.getByRole("button", { name: mode === "reset" ? "Guardar contraseña" : "Verificar email" }));
-  expect(await screen.findByText(mode === "reset" ? "Contraseña actualizada correctamente. Ingrese con su nueva contraseña." : "Email verificado correctamente.")).toBeInTheDocument();
+  if (mode === "reset") expect(await screen.findByRole("heading", { name: "¡Contraseña actualizada!" })).toBeInTheDocument(); else expect(await screen.findByRole("heading", { name: /Email verificado!/ })).toBeInTheDocument();
   expect(fetchMock.mock.calls.filter(([url]) => url.endsWith(endpoint)).map(([, init]) => JSON.parse(init.body as string).token)).toEqual(["expired", "new-link"]);
 });
 it("keeps a newly captured email token when an older in-flight confirmation completes", async () => {
@@ -265,8 +327,8 @@ it("keeps a newly captured email token when an older in-flight confirmation comp
   act(() => { window.history.replaceState({}, "", "/auth/verify-email#token=new-link"); window.dispatchEvent(new HashChangeEvent("hashchange")); });
   await act(async () => { resolveOld(new Response(JSON.stringify({ message: "OK" }))); await oldResponse; });
   await waitFor(() => expect(screen.getByRole("button", { name: "Verificar email" })).toBeEnabled());
-  expect(screen.queryByText("Email verificado correctamente.")).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: /Email verificado!/ })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Verificar email" }));
-  expect(await screen.findByText("Email verificado correctamente.")).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: /Email verificado!/ })).toBeInTheDocument();
   expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/auth/email/verify")).map(([, init]) => JSON.parse(init.body as string).token)).toEqual(["old-link", "new-link"]);
 });

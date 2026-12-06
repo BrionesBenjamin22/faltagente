@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { CalendarDays, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleX, History } from "lucide-react";
 import { errorMessage } from "@/lib/http";
 import { useReservationHistory } from "./use-reservations";
 import { ReservationCancellations } from "./reservation-cancellations";
@@ -20,19 +21,24 @@ export function ReservationHistory({ userId, matchId }: { userId: string; matchI
       <p className="error" role="alert">{errorMessage(history.error)}</p>
       <button type="button" className="button secondary" disabled={history.isFetching} onClick={() => void history.refetch()}>Reintentar historial de reservas</button>
     </> : history.data.items.length === 0 ? <p>Todavía no tenés reservas en este partido.</p> : <>
-      <ul className="history-list">{history.data.items.map(item => <li key={item.id}>
-        <p><strong>{item.status === "CONFIRMED" ? "Confirmada" : (item.cancellationSource === "MATCH" || item.cancellationSource === "ORGANIZER") ? "Cancelada por el organizador" : "Cancelaste tu reserva"}</strong> · {item.places} {item.places === 1 ? "lugar" : "lugares"}</p>
-        <p>Reservada: <time dateTime={item.createdAt}>{date.format(new Date(item.createdAt))}</time></p>
-        {item.cancelledAt ? <p>Cancelada: <time dateTime={item.cancelledAt}>{date.format(new Date(item.cancelledAt))}</time></p> : null}
+      <ul className={styles.reservationHistoryList}>{history.data.items.map(item => <li key={item.id} className={styles.reservationHistoryItem}>
+        <div className={styles.historyStatusRow}>
+          <p className={item.status === "CONFIRMED" ? styles.historyConfirmed : styles.historyCancelled}>{item.status === "CONFIRMED" ? <CheckCircle2 aria-hidden="true" /> : <CircleX aria-hidden="true" />}<strong>{item.status === "CONFIRMED" ? "Confirmada" : (item.cancellationSource === "MATCH" || item.cancellationSource === "ORGANIZER") ? "Cancelada por el organizador" : "Cancelaste tu reserva"}</strong></p>
+          <strong className={styles.historyPlaces}>{item.places} {item.places === 1 ? "lugar" : "lugares"}</strong>
+        </div>
+        <div className={styles.historyDateRow}>
+          <p className={styles.historyDate}><CalendarDays aria-hidden="true" /><span>Reservada: <time dateTime={item.createdAt}>{date.format(new Date(item.createdAt))}</time></span></p>
+          <button type="button" id={`view-cancellations-${item.id}`} className={styles.historyAction} aria-expanded={selectedReservation === item.id} onClick={() => setSelectedReservation(current => current === item.id ? null : item.id)}><History aria-hidden="true" />Ver bajas{selectedReservation === item.id ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}</button>
+        </div>
+        {item.cancelledAt ? <p className={styles.historyDate}>Cancelada: <time dateTime={item.cancelledAt}>{date.format(new Date(item.cancelledAt))}</time></p> : null}
         {item.cancellationReason ? <p className={styles.reservationReason}>Motivo: <span>{item.cancellationReason}</span></p> : null}
-        <button type="button" id={`view-cancellations-${item.id}`} className="button secondary" aria-expanded={selectedReservation === item.id} onClick={() => setSelectedReservation(current => current === item.id ? null : item.id)}>Ver bajas</button>
         {selectedReservation === item.id ? <ReservationCancellations userId={userId} matchId={matchId} reservationId={item.id} onClose={() => { setSelectedReservation(null); requestAnimationFrame(() => document.getElementById(`view-cancellations-${item.id}`)?.focus()); }} /> : null}
       </li>)}</ul>
     </>}
-    {page > 1 || history.data?.items.length ? <nav className="actions" aria-label="Paginación del historial de reservas">
-      <button type="button" className="button secondary" disabled={page === 1 || history.isFetching} onClick={() => setPage(current => current - 1)}>Anterior</button>
-      <span aria-live="polite">Página {page}</span>
-      <button type="button" className="button secondary" disabled={!history.data?.hasMore || history.isFetching || history.isError} onClick={() => setPage(current => current + 1)}>Siguiente</button>
+    {page > 1 || history.data?.items.length ? <nav className={`${styles.reservationPagination} ${styles.historyPagination}`} aria-label="Paginación del historial de reservas">
+      <button type="button" className={`button secondary ${styles.paginationButton}`} aria-label="Página anterior" disabled={page === 1 || history.isFetching} onClick={() => setPage(current => current - 1)}><ChevronLeft aria-hidden="true" /></button>
+      <span aria-live="polite">{history.data && Number.isSafeInteger(history.data.total) && history.data.total >= 0 && Number.isSafeInteger(history.data.pageSize) && history.data.pageSize > 0 ? `Página ${page} de ${Math.max(1, Math.ceil(history.data.total / history.data.pageSize))}` : `Página ${page}`}</span>
+      <button type="button" className={`button secondary ${styles.paginationButton}`} aria-label="Página siguiente" disabled={!history.data?.hasMore || history.isFetching || history.isError} onClick={() => setPage(current => current + 1)}><ChevronRight aria-hidden="true" /></button>
     </nav> : null}
   </section>;
 }

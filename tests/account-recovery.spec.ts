@@ -6,6 +6,20 @@ import { expectNoAuditSections, trackChangeHistoryRequests } from './support/aud
 
 const password = 'Account browser password 123!';
 const newPassword = 'New account browser password 456!';
+function collectBrowserErrors(page: Page) {
+  const errors: string[] = [];
+  const onConsole = (message: { type(): string; text(): string }) => { if (message.type() === 'error') errors.push(message.text()); };
+  const onPageError = (error: Error) => errors.push(error.message);
+  page.on('console', onConsole);
+  page.on('pageerror', onPageError);
+  return {
+    errors,
+    stop: () => {
+      page.off('console', onConsole);
+      page.off('pageerror', onPageError);
+    },
+  };
+}
 async function assertThemeContrast(page: Page) {
   const colors = await page.locator('html').evaluate(element => {
     const style = getComputedStyle(element);
@@ -118,12 +132,16 @@ test('profile sends real differences and password change revokes every session a
 });
 
 test('real email verification and password recovery reject invalid, expired and reused links', async ({ page, context, mailbox }) => {
+  const browserErrors = collectBrowserErrors(page);
   const email = await register(page);
   const verification = mailbox.find(mail => mail.to === email && mail.kind === 'VERIFY')!.token;
   await page.goto(`/auth/verify-email#token=${verification}`);
   await expect(page).toHaveURL(/\/auth\/verify-email$/);
   await page.getByRole('button', { name: 'Verificar email', exact: true }).click();
-  await expect(page.getByText('Email verificado correctamente.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '¡Email verificado!', exact: true })).toBeVisible();
+  await expect(page.getByText('Tu dirección de email fue verificada correctamente', { exact: true })).toBeVisible();
+  expect(browserErrors.errors).toEqual([]);
+  browserErrors.stop();
   expect((await (await context.request.get(`${api}/auth/session`)).json()).user.emailVerified).toBe(true);
   async function requestReset() {
     const previous = mailbox.filter(mail => mail.to === email && mail.kind === 'RESET').length;
@@ -150,7 +168,8 @@ test('real email verification and password recovery reject invalid, expired and 
   await expect(page.getByRole('alert').filter({ hasText: 'expiró' })).toBeVisible();
   const valid = await requestReset();
   await submitReset(valid);
-  await expect(page.getByText('Contraseña actualizada correctamente. Ingrese con su nueva contraseña.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '¡Contraseña actualizada!', exact: true })).toBeVisible();
+  await expect(page.getByText('Tu contraseña se actualizó correctamente. Ya podés ingresar con tu nueva contraseña', { exact: true })).toBeVisible();
   expect((await (await context.request.get(`${api}/auth/session`)).json()).authenticated).toBe(false);
   await submitReset(valid);
   await expect(page.getByRole('alert').filter({ hasText: 'expiró' })).toBeVisible();
@@ -165,6 +184,7 @@ test('real email verification and password recovery reject invalid, expired and 
 });
 
 test('light, dark and system themes persist without authentication storage and respect reduced motion', async ({ page }) => {
+  const browserErrors = collectBrowserErrors(page);
   await register(page);
   await page.goto('/account/appearance');
   await page.getByRole('radio', { name: 'Oscuro', exact: true }).check();
@@ -185,11 +205,12 @@ test('light, dark and system themes persist without authentication storage and r
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.reload();
   await expect(page.getByRole('radio', { name: 'Sistema', exact: true })).toBeChecked();
-  expect(await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } }))).toEqual({ local: { 'hyt-theme-v1': 'system' }, session: {} });
+  expect(await page.evaluate(() => ({ local: { ...localStorage }, session: { ...sessionStorage } }))).toEqual({ local: { 'falta-gente-theme-v1': 'system' }, session: {} });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   const motion = await page.getByRole('radio', { name: 'Oscuro', exact: true }).locator('..').evaluate(element => ({ animation: getComputedStyle(element).animationDuration, transition: getComputedStyle(element).transitionDuration }));
   expect(parseFloat(motion.animation)).toBeLessThanOrEqual(0.001);
   expect(parseFloat(motion.transition)).toBeLessThanOrEqual(0.001);
+  expect(browserErrors.errors).toEqual([]);
 });
 
 test('revoked account cache cannot expose its profile to the next login and neither account reads change history', async ({ page }) => {
