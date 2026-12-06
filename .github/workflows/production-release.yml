@@ -44,6 +44,11 @@ jobs:
       base_tag: ${{ steps.version.outputs.base_tag }}
       retry_only: ${{ steps.version.outputs.retry_only }}
     steps:
+      - name: Check out trusted main for candidate validation
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          persist-credentials: false
       - name: Select CI run and candidate
         id: context
         env:
