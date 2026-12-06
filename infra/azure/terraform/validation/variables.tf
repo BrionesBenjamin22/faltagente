@@ -80,3 +80,23 @@ variable "render_suspended_verified" {
   default     = false
   description = "Set only after independently checking that the production Render service is suspended and its scheduler has stopped."
 }
+
+variable "github_cd_service_principal_object_id" {
+  type        = string
+  default     = null
+  description = "Object ID of the dedicated GitHub Actions OIDC service principal. Its federated credential is configured for this repository's protected production environment."
+  validation {
+    condition     = var.github_cd_service_principal_object_id == null ? true : can(regex("^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$", var.github_cd_service_principal_object_id))
+    error_message = "Supply the OIDC service principal object UUID, not its client ID."
+  }
+}
+
+variable "github_cd_secret_scope_ids" {
+  type        = list(string)
+  default     = []
+  description = "Exact versionless Key Vault secret resource ID for migration-check-database-url. The runtime database-url is metadata-only and never read by CD."
+  validation {
+    condition     = length(var.github_cd_secret_scope_ids) == 0 || (length(var.github_cd_secret_scope_ids) == 1 && length(toset(var.github_cd_secret_scope_ids)) == 1)
+    error_message = "Provide only the exact migration-check-database-url secret resource ID."
+  }
+}

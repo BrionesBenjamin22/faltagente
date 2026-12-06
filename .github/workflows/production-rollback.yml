@@ -1,0 +1,197 @@
+name: Roll back production release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published version tag to restore, such as v0.1.0
+        required: true
+        type: string
+      recover_interrupted:
+        description: Recover an interrupted rollout to its recorded previous version
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  actions: read
+  contents: read
+  id-token: write
+
+concurrency:
+  group: falta-gente-production
+  cancel-in-progress: false
+
+jobs:
+  rollback:
+    if: vars.CD_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: production
+    env:
+      AZURE_RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+      AZURE_FUNCTION_APP_NAME: ${{ vars.AZURE_FUNCTION_APP_NAME }}
+      AZURE_KEY_VAULT_NAME: ${{ vars.AZURE_KEY_VAULT_NAME }}
+      AZURE_PACKAGE_STORAGE_ACCOUNT: ${{ vars.AZURE_PACKAGE_STORAGE_ACCOUNT }}
+      AZURE_PACKAGE_CONTAINER: ${{ vars.AZURE_PACKAGE_CONTAINER }}
+      AZURE_KUDU_STATE_BLOB: ${{ vars.AZURE_KUDU_STATE_BLOB }}
+      AZURE_PRODUCTION_STATE_BLOB: ${{ vars.AZURE_PRODUCTION_STATE_BLOB }}
+      AZURE_MIGRATION_SECRET_NAME: ${{ vars.AZURE_MIGRATION_SECRET_NAME }}
+      AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      NEON_BRANCH_ID: ${{ vars.PRODUCTION_NEON_BRANCH_ID }}
+      NEON_ENDPOINT_ID: ${{ vars.PRODUCTION_NEON_ENDPOINT_ID }}
+      NEON_DATABASE: ${{ vars.PRODUCTION_NEON_DATABASE }}
+      NEON_PROJECT_ID: ${{ vars.PRODUCTION_NEON_PROJECT_ID }}
+      AZURE_PUBLIC_API_ORIGIN: ${{ vars.AZURE_PUBLIC_API_ORIGIN }}
+      AZURE_FUNCTION_HOST_ORIGIN: ${{ vars.AZURE_FUNCTION_HOST_ORIGIN }}
+      APP_PUBLIC_ORIGIN: ${{ vars.APP_PUBLIC_ORIGIN }}
+      APPLICATION_INSIGHTS_NAME: ${{ vars.APPLICATION_INSIGHTS_NAME }}
+      VERCEL_ORG_ID: ${{ vars.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ vars.VERCEL_PROJECT_ID }}
+      VERCEL_CLI_VERSION: ${{ vars.VERCEL_CLI_VERSION }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: azure/login@a457da9ea143d694b1b9c7c869ebb6e7d145dfea # v2.2.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Validate target, current operation, and selected immutable release
+        id: selection
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SELECTED_TAG: ${{ inputs.tag }}
+          RECOVER_INTERRUPTED: ${{ inputs.recover_interrupted }}
+          OPERATION_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          if ($env:SELECTED_TAG -notmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw 'Select a published SemVer tag.' }
+          gh release view $env:SELECTED_TAG --repo '${{ github.repository }}' --json isDraft | ConvertFrom-Json | ForEach-Object { if ($_.isDraft) { throw 'Rollback target must be a published release.' } }
+          $raw = & ./scripts/azure-functions/production-state.ps1 -Action read -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID -AllowInProgress
+          $state = $raw | ConvertFrom-Json
+          if ($state.operation.status -eq 'release-pending') { throw 'A healthy release is pending publication; retry that release before rollback.' }
+          if ($state.operation.status -eq 'in-progress') {
+            if ($env:RECOVER_INTERRUPTED -ne 'true' -or $state.previous.version -cne $env:SELECTED_TAG) { throw 'An interrupted rollout requires explicit recovery to its recorded previous tag.' }
+            $operation = $state.operation.id
+            $mode = 'recover'
+          } else {
+            if ($null -eq $state.current) { throw 'Production state is uninitialized; there is no known version to roll back from.' }
+            if ($state.current.version -ceq $env:SELECTED_TAG) { throw 'Selected version is already recorded as current production.' }
+            $operation = $env:OPERATION_ID
+            $mode = 'manual'
+          }
+          "mode=$mode" >> $env:GITHUB_OUTPUT
+          "operation_id=$operation" >> $env:GITHUB_OUTPUT
+      - name: Download and verify the published API and web deployment manifest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SELECTED_TAG: ${{ inputs.tag }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          git fetch --tags --no-recurse-submodules
+          gh release download "$SELECTED_TAG" --repo "$REPOSITORY" --pattern azure-functions.zip --pattern azure-functions.zip.sha256 --pattern release-manifest.json --dir "$RUNNER_TEMP/rollback"
+          tag_commit="$(git rev-parse "${SELECTED_TAG}^{commit}")"
+          node - "$RUNNER_TEMP/rollback/release-manifest.json" "$SELECTED_TAG" "$tag_commit" <<'NODE'
+          const fs = require('node:fs');
+          const [path, tag, commit] = process.argv.slice(2);
+          const release = JSON.parse(fs.readFileSync(path, 'utf8'));
+          if (release.version !== tag || release.commit !== commit || !/^https:\/\//.test(release.vercelDeploymentUrl) || !release.vercelDeploymentId) process.exit(1);
+          NODE
+          digest="$(sha256sum "$RUNNER_TEMP/rollback/azure-functions.zip" | cut -d' ' -f1)"
+          [[ "$digest" == "$(node -p "require('$RUNNER_TEMP/rollback/release-manifest.json').apiPackage.sha256")" ]]
+          [[ "$(awk '{print $1}' "$RUNNER_TEMP/rollback/azure-functions.zip.sha256")" == "$digest" ]]
+          jq -n --arg commit "$tag_commit" --arg sha "$digest" '{commit:$commit,sha256:$sha}' > "$RUNNER_TEMP/rollback/azure-functions.zip.release.json"
+      - name: Verify active Azure target and production migration state
+        shell: pwsh
+        run: |
+          ./scripts/azure-functions/preflight-production.ps1 -SubscriptionId $env:AZURE_SUBSCRIPTION_ID -ResourceGroup $env:AZURE_RESOURCE_GROUP -AppName $env:AZURE_FUNCTION_APP_NAME -VaultName $env:AZURE_KEY_VAULT_NAME -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -PackageContainer $env:AZURE_PACKAGE_CONTAINER -KuduStateBlobName $env:AZURE_KUDU_STATE_BLOB -NeonBranchId $env:NEON_BRANCH_ID -NeonEndpointId $env:NEON_ENDPOINT_ID -DatabaseName $env:NEON_DATABASE -MigrationSecretName $env:AZURE_MIGRATION_SECRET_NAME
+      - name: Require rollback target schema to match applied migrations
+        shell: bash
+        env:
+          EXPECTED_NEON_ENDPOINT_ID: ${{ vars.PRODUCTION_NEON_ENDPOINT_ID }}
+          EXPECTED_NEON_DATABASE: ${{ vars.PRODUCTION_NEON_DATABASE }}
+          MIGRATIONS_DIRECTORY: ${{ runner.temp }}/rollback-source/apps/api/prisma/migrations
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/rollback-source" "${{ inputs.tag }}"
+          database_url="$(az keyvault secret show --subscription "$AZURE_SUBSCRIPTION_ID" --vault-name "$AZURE_KEY_VAULT_NAME" --name "$AZURE_MIGRATION_SECRET_NAME" --query value -o tsv)"
+          echo "::add-mask::$database_url"
+          delim="DATABASE_URL_$(openssl rand -hex 12)"
+          { printf 'DATABASE_URL<<%s\n' "$delim"; printf '%s\n' "$database_url"; printf '%s\n' "$delim"; } >> "$GITHUB_ENV"
+          export DATABASE_URL="$database_url"
+          unset database_url
+          node scripts/release/check-migrations.mjs
+      - name: Start guarded rollback operation
+        if: steps.selection.outputs.mode == 'manual'
+        shell: pwsh
+        env:
+          OPERATION_ID: ${{ steps.selection.outputs.operation_id }}
+        run: ./scripts/azure-functions/production-state.ps1 -Action begin -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID
+      - name: Prepare current Neon evidence and publish the selected API release
+        id: publish_api
+        shell: pwsh
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: ${{ vars.PRODUCTION_NEON_PROJECT_ID }}
+          NEON_BRANCH_ID: ${{ vars.PRODUCTION_NEON_BRANCH_ID }}
+          NEON_ENDPOINT_ID: ${{ vars.PRODUCTION_NEON_ENDPOINT_ID }}
+          NEON_DATABASE: ${{ vars.PRODUCTION_NEON_DATABASE }}
+          NEON_EVIDENCE_FILE: ${{ runner.temp }}/neon-evidence.json
+          SELECTED_TAG: ${{ inputs.tag }}
+          DEPLOYMENT_EVIDENCE: ${{ runner.temp }}/rollback/azure-deployment.json
+        run: |
+          node scripts/release/verify-neon-target.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Live Neon production verification failed; no rollback package was published.' }
+          $release = Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'rollback/release-manifest.json') | ConvertFrom-Json
+          ./scripts/azure-functions/publish-production.ps1 -SubscriptionId $env:AZURE_SUBSCRIPTION_ID -Commit ($env:SELECTED_TAG.TrimStart('v')) -NeonProjectId $env:NEON_PROJECT_ID -NeonBranchId $env:NEON_BRANCH_ID -NeonEndpointId $env:NEON_ENDPOINT_ID -DatabaseName $env:NEON_DATABASE -TargetEvidenceFile $env:NEON_EVIDENCE_FILE -AppName $env:AZURE_FUNCTION_APP_NAME -VaultName $env:AZURE_KEY_VAULT_NAME -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -KuduStateBlobName $env:AZURE_KUDU_STATE_BLOB -ResourceGroup $env:AZURE_RESOURCE_GROUP -PackageContainer $env:AZURE_PACKAGE_CONTAINER -DeploymentEvidenceFile $env:DEPLOYMENT_EVIDENCE -PackagePath (Join-Path $env:RUNNER_TEMP 'rollback/azure-functions.zip') -Rollback
+          $result = Get-Content -Raw $env:DEPLOYMENT_EVIDENCE | ConvertFrom-Json
+          foreach ($key in @('azureDeploymentId','apiPackageBlob','packageSha256')) { "$key=$($result.$key)" >> $env:GITHUB_OUTPUT }
+      - name: Verify direct API, then promote published Vercel deployment
+        shell: bash
+        env:
+          SMOKE_API_ORIGIN: ${{ vars.AZURE_FUNCTION_HOST_ORIGIN }}
+          SMOKE_FRONTEND_ORIGIN: ${{ vars.APP_PUBLIC_ORIGIN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          SELECTED_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          node scripts/release/production-smoke.mjs --wait-ready
+          npm install --global "vercel@$VERCEL_CLI_VERSION"
+          cd apps/web
+          vercel link --yes --project "$VERCEL_PROJECT_ID" --scope "$VERCEL_ORG_ID"
+          vercel promote "$(node -p "require('$RUNNER_TEMP/rollback/release-manifest.json').vercelDeploymentUrl")" --yes
+      - name: Verify public browser flow and observe for ten minutes
+        shell: bash
+        env:
+          SMOKE_API_ORIGIN: ${{ vars.AZURE_PUBLIC_API_ORIGIN }}
+          SMOKE_FRONTEND_ORIGIN: ${{ vars.APP_PUBLIC_ORIGIN }}
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          node scripts/release/production-smoke.mjs
+          pnpm exec playwright install --with-deps chromium
+          node scripts/release/production-browser-smoke.mjs
+          pwsh ./scripts/azure-functions/observe-production.ps1 -ApiOrigin "$SMOKE_API_ORIGIN" -FrontendOrigin "$SMOKE_FRONTEND_ORIGIN" -ApplicationInsightsName "$APPLICATION_INSIGHTS_NAME" -ResourceGroup "$AZURE_RESOURCE_GROUP" -SubscriptionId "$AZURE_SUBSCRIPTION_ID"
+      - name: Commit recovered or selected production version
+        shell: pwsh
+        env:
+          OPERATION_ID: ${{ steps.selection.outputs.operation_id }}
+          MODE: ${{ steps.selection.outputs.mode }}
+          SELECTED_TAG: ${{ inputs.tag }}
+        run: |
+          $release = Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'rollback/release-manifest.json') | ConvertFrom-Json
+          $evidence = Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'rollback/azure-deployment.json') | ConvertFrom-Json
+          if ($env:MODE -eq 'recover') {
+            ./scripts/azure-functions/production-state.ps1 -Action rollback -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID -Version $env:SELECTED_TAG -Commit $release.commit -CiRunId $release.ciRunId -ApiPackageBlob $evidence.apiPackageBlob -ApiPackageSha256 $evidence.packageSha256 -AzureDeploymentId $evidence.azureDeploymentId -VercelDeploymentId $release.vercelDeploymentId -VercelDeploymentUrl $release.vercelDeploymentUrl
+          } else {
+            ./scripts/azure-functions/production-state.ps1 -Action commit -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -ContainerName $env:AZURE_PACKAGE_CONTAINER -BlobName $env:AZURE_PRODUCTION_STATE_BLOB -OperationId $env:OPERATION_ID -Version $env:SELECTED_TAG -Commit $release.commit -CiRunId $release.ciRunId -ApiPackageBlob $evidence.apiPackageBlob -ApiPackageSha256 $evidence.packageSha256 -AzureDeploymentId $evidence.azureDeploymentId -VercelDeploymentId $release.vercelDeploymentId -VercelDeploymentUrl $release.vercelDeploymentUrl
+          }

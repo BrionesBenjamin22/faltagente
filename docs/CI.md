@@ -66,6 +66,8 @@ El repositorio canónico es `BrionesBenjamin22/faltagente`. Si `origin` todavía
 
 ## Despliegue
 
+La etapa de CD agrega el job obligatorio `functions-package`: paquete Linux, revisión de secretos, smoke sobre servicios descartables y artefactos vinculados al SHA y ejecución CI. CI sólo cancela ejecuciones anteriores de PR. Los workflows productivos, configuración y límites de activación se documentan en [CD](CD.md); la aceptación remota continúa pendiente en [CD-01](tasks/pending/CD-01-releases.md). El estado histórico descrito debajo corresponde a la entrega previa de CI.
+
 Azure es el destino acordado para el despliegue. La elección de servicios, recursos, identidad, registro de imágenes, dominios y mecanismo de CD corresponde a la siguiente etapa. Esta CI construye imágenes sin publicarlas y no despliega aplicaciones. Las migraciones productivas siguen siendo un paso controlado independiente; los seeds ficticios son exclusivos de desarrollo y pruebas.
 
 ## Evidencia local del 7 de noviembre de 2026

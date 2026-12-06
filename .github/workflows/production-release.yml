@@ -1,0 +1,156 @@
+name: Production release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ci_run_id:
+        description: Successful CI run ID for the exact main commit
+        required: true
+        type: string
+      commit:
+        description: Full main commit SHA validated by that CI run
+        required: true
+        type: string
+      retry_release:
+        description: Retry only release publication after a healthy rollout
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  actions: read
+  id-token: write
+
+jobs:
+  prepare:
+    if: >-
+      vars.CD_ENABLED == 'true' &&
+      ((github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      commit: ${{ steps.context.outputs.commit }}
+      run_id: ${{ steps.context.outputs.run_id }}
+      version: ${{ steps.version.outputs.version }}
+      base_tag: ${{ steps.version.outputs.base_tag }}
+      retry_only: ${{ steps.version.outputs.retry_only }}
+    steps:
+      - name: Select CI run and candidate
+        id: context
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_EVENT_ID: ${{ github.event.workflow_run.id }}
+          RUN_EVENT_SHA: ${{ github.event.workflow_run.head_sha }}
+          DISPATCH_RUN_ID: ${{ inputs.ci_run_id }}
+          DISPATCH_SHA: ${{ inputs.commit }}
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          IMMUTABLE_RELEASES_ENABLED: ${{ vars.IMMUTABLE_RELEASES_ENABLED }}
+          RETRY_RELEASE: ${{ inputs.retry_release }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == workflow_run ]]; then
+            run_id="$RUN_EVENT_ID"; commit="$RUN_EVENT_SHA"
+          else
+            run_id="$DISPATCH_RUN_ID"; commit="$DISPATCH_SHA"
+          fi
+          [[ "$run_id" =~ ^[0-9]+$ && "$commit" =~ ^[0-9a-f]{40}$ ]]
+          run_json="$(gh run view "$run_id" --repo "$REPOSITORY" --json conclusion,headSha,headBranch,event,workflowName)"
+          node --input-type=module -e 'import { validateCiRun } from "./scripts/release/production-policy.mjs"; validateCiRun(JSON.parse(process.argv[1]), process.argv[2])' "$run_json" "$commit"
+          if [[ "$RETRY_RELEASE" != true ]]; then
+            latest_main="$(gh api "repos/$REPOSITORY/commits/main" --jq .sha)"
+            [[ "$latest_main" == "$commit" ]] || { echo 'Candidate is no longer the latest main commit.' >&2; exit 1; }
+          fi
+          [[ "$IMMUTABLE_RELEASES_ENABLED" == true ]] || { echo 'Enable immutable GitHub releases before activating CD.' >&2; exit 1; }
+          printf 'commit=%s\nrun_id=%s\n' "$commit" "$run_id" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ steps.context.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify production environment is restricted to main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          environment="$(gh api "repos/$REPOSITORY/environments/production")"
+          policies="$(gh api "repos/$REPOSITORY/environments/production/deployment-branch-policies")"
+          node scripts/release/production-policy.mjs "$environment" "$policies"
+      - name: Verify CI package provenance and digest
+        uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: falta-gente-functions-${{ steps.context.outputs.commit }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.context.outputs.run_id }}
+          path: artifacts/functions
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .nvmrc
+      - name: Verify manifest, package checksum, and candidate
+        env:
+          EXPECTED_COMMIT: ${{ steps.context.outputs.commit }}
+          EXPECTED_RUN_ID: ${{ steps.context.outputs.run_id }}
+        run: node scripts/release/verify-ci-artifact.mjs artifacts/functions/azure-functions.zip artifacts/functions/manifest.json
+      - name: Determine version from latest published release
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RETRY_RELEASE: ${{ inputs.retry_release }}
+          CANDIDATE: ${{ steps.context.outputs.commit }}
+        run: |
+          set -euo pipefail
+          if [[ "$RETRY_RELEASE" == true ]]; then
+            version=''; base_tag=''; retry='true'
+          else
+            gh auth setup-git
+            base_tag="$(gh release list --repo "$REPOSITORY" --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName' | head -n1)"
+            [[ "$base_tag" =~ ^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'A published SemVer release is required before automatic releases.' >&2; exit 1; }
+            git fetch --no-tags origin "refs/tags/$base_tag:refs/tags/$base_tag"
+            version="v$(node scripts/release/version.mjs "$base_tag" "$CANDIDATE")"
+            retry='false'
+          fi
+          printf 'version=%s\nbase_tag=%s\nretry_only=%s\n' "$version" "$base_tag" "$retry" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: prepare
+    if: needs.prepare.result == 'success' && needs.prepare.outputs.retry_only != 'true'
+    uses: ./.github/workflows/deploy-production.yml
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+    with:
+      mode: release
+      commit: ${{ needs.prepare.outputs.commit }}
+      ci_run_id: ${{ needs.prepare.outputs.run_id }}
+      version: ${{ needs.prepare.outputs.version }}
+      base_tag: ${{ needs.prepare.outputs.base_tag }}
+    secrets: inherit
+
+  retry_release:
+    needs: prepare
+    if: needs.prepare.result == 'success' && needs.prepare.outputs.retry_only == 'true'
+    uses: ./.github/workflows/deploy-production.yml
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+    with:
+      mode: retry-release
+      commit: ${{ needs.prepare.outputs.commit }}
+      ci_run_id: ${{ needs.prepare.outputs.run_id }}
+      version: ''
+      base_tag: ''
+    secrets: inherit

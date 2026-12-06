@@ -64,7 +64,7 @@ Pruebas: `editing/edit-match.test.tsx`, `detail/match-management.test.tsx` y `te
 
 ## Inscripción
 
-`ReservationPanel` se integra al pie de la tarjeta del partido, después de sus datos y descripción. El botón Inscribirme aparece primero, alineado a la izquierda, con la cantidad a su lado y ajuste de línea en pantallas pequeñas. Consulta la sesión y la reserva propia mediante `reservationsService`. Visitantes acceden al login. Un usuario autenticado puede elegir una cantidad entera entre uno y el menor valor entre 100 y el cupo disponible, y confirmar con CSRF usando el cliente HTTP compartido. La reserva representa al titular y una cantidad de lugares; no se cargan nombres ni registros individuales de acompañantes. Durante el envío se bloquea la edición; tras confirmar se muestra la reserva persistida y se invalidan las consultas de partidos para actualizar detalle y listado.
+`ReservationPanel` se integra al pie de la tarjeta del partido, después de sus datos y descripción. La cantidad aparece en una capsula con chevrons externos; Inscribirme se ubica debajo y ocupa todo el ancho. Consulta la sesión y la reserva propia mediante `reservationsService`. Visitantes acceden al login. Un usuario autenticado puede elegir una cantidad entera entre uno y el menor valor entre 100 y el cupo disponible, y confirmar con CSRF usando el cliente HTTP compartido. La reserva representa al titular y una cantidad de lugares; no se cargan nombres ni registros individuales de acompañantes. Durante el envío se bloquea la edición; tras confirmar se muestra la reserva persistida y se invalidan las consultas de partidos para actualizar detalle y listado.
 
 La clave privada `["reservations", "me", userId, matchId]` separa usuarios. Una recarga consulta nuevamente la reserva, incluso si el partido está completo. El organizador y los partidos sin cupos, cerrados, cancelados o iniciados no admiten nuevas inscripciones. Los conflictos del backend refrescan disponibilidad y reserva propia. Las reglas definitivas se validan siempre en API.
 
@@ -72,7 +72,7 @@ La clave privada `["reservations", "me", userId, matchId]` separa usuarios. Una 
 
 ## Reducción y cancelación de reservas
 
-El titular ve `Reducir lugares` cuando conserva más de uno y `Cancelar toda la reserva` mientras el partido sea futuro y no esté cancelado. `QuantityManagement` permite elegir `Lugares a conservar`, un entero entre uno y el menor valor entre la cantidad actual y 100. Una reserva de tres lugares puede pasar a dos, liberando uno; nunca se amplía desde este formulario y se conserva al menos el lugar del titular. Para dejar de asistir se cancela toda la reserva. El titular no ingresa motivo ni en la reducción ni en la cancelación total.
+El titular ve `QuantityStepper` dentro del recuadro de inscripcion confirmada, junto a su identificacion. La cantidad provisional se limita entre uno y la cantidad confirmada: incrementar solo deshace una reduccion pendiente. Con un unico lugar o un partido inactivo, el selector es informativo. El backend admite unicamente reducciones. La cancelacion total permanece fuera del recuadro mientras el partido sea futuro y no este cancelado. `QuantityManagement` conserva el formulario exclusivo del organizador y sus limites actuales. Una reserva de tres lugares puede pasar a dos, liberando uno; nunca se amplía desde este formulario y se conserva al menos el lugar del titular. Para dejar de asistir se cancela toda la reserva. El titular no ingresa motivo ni en la reducción ni en la cancelación total.
 
 Antes de reducir, la confirmación informa cuántos lugares se liberan y cuántos conserva la reserva. También advierte que pueden asignarse inmediatamente a la lista de espera. Una cantidad sin cambios cierra el editor con `No hay cambios para guardar.` y no solicita CSRF ni PATCH. `CancelReservation` confirma la liberación completa e informa la posibilidad de volver a inscribirse si hay disponibilidad. Ambas acciones permanecen en el detalle con feedback visible, evitan duplicados y permiten Volver sin mutar.
 
@@ -80,7 +80,13 @@ El editor conserva una instantánea de cantidad y versión mientras está abiert
 
 ### Gestión del organizador
 
-`OrganizerReservations` consulta exclusivamente para el organizador autenticado y lista reservas confirmadas agrupadas por titular, nueve por página. En partidos futuros vigentes ofrece `Reducir lugares de …` y `Cancelar reserva de …`. Reutiliza `QuantityManagement` para reducir y `OrganizerReservationCancellation` para cancelar toda una reserva. Sólo estos formularios del organizador muestran un motivo opcional recortado de hasta 500 caracteres, que el titular podrá consultar. El motivo puede omitirse; ante errores se conserva y ante conflictos se exige recarga explícita. Los permisos se comprueban nuevamente en backend.
+`OrganizerReservations` consulta exclusivamente para el organizador autenticado y lista reservas confirmadas agrupadas por titular, nueve por página. En partidos futuros vigentes ofrece `Reducir lugares de …` y `Cancelar reserva`, con el titular incluido en su etiqueta accesible. Reutiliza `QuantityManagement` para reducir y `OrganizerReservationCancellation` para cancelar toda una reserva. Sólo estos formularios del organizador muestran un motivo opcional recortado de hasta 500 caracteres, que el titular podrá consultar. El motivo puede omitirse; ante errores se conserva y ante conflictos se exige recarga explícita. Los permisos se comprueban nuevamente en backend.
+
+### Presentacion de reservas confirmadas (UI-POST-03)
+
+Las reservas del organizador se agrupan con borde discreto, icono de usuario, nombre principal y cantidad secundaria. La cancelacion conserva su confirmacion y permisos, con icono y tratamiento destructivo de bajo enfasis. Las confirmaciones mantienen sus textos y duracion, con icono y fondo de exito local.
+
+La paginacion centrada utiliza chevrons con superficies de 44 x 44 px y etiquetas accesibles. Presenta pagina actual y total cuando los datos disponibles son fiables; en otro caso conserva solo la pagina actual. No cambia consultas, orden ni tamano de pagina. Los estilos locales se adaptan a mobile y a los temas existentes.
 
 ### Contratos, tipos y hooks
 
@@ -100,6 +106,34 @@ Todas las rutas usan `/api/v1`. `reservationsService` emplea el transporte exist
 `Reservation` conserva `id`, `matchId`, `places` y `createdAt`, y agrega `originalPlaces` y `version`. `places` es la cantidad conservada mientras está confirmada; al cancelar totalmente conserva la cantidad anterior a esa cancelación. `OrganizerReservation` agrega `holder: {id,name}`. `ReservationHistoryItem` incluye estado, fecha, motivo y fuente de cancelación; `Cancellation` contiene cantidad anterior y posterior, fecha, fuente `USER`, `ORGANIZER` o `MATCH` y motivo nullable. Los listados del organizador no reciben los motivos ni los movimientos privados del titular. El [contrato backend](../../api/RESERVATIONS.md) define errores y reglas definitivas.
 
 `reservation-validation.ts` centraliza `retainedPlacesSchema` y `reservationReasonSchema`; `reservation-limits.ts` comparte el máximo de 100 dentro de la feature. `use-reservations.ts` incorpora `useUpdateReservationPlaces`, `useOrganizerCancelReservation`, `useOrganizerReservations` y `useReservationCancellations`, junto con las consultas y mutaciones propias existentes. Las claves privadas incluyen identidad y partido; los listados agregan página y los movimientos agregan reserva concreta. Después de reducir o cancelar se refrescan cupos, reserva propia, historial, movimientos, gestión, Mis partidos y lista de espera. Una mutación del organizador nunca guarda la reserva del titular como si fuera la reserva propia de su sesión.
+
+### Pill Stepper y feedback (UI-POST-04, UI-POST-04.1 y UI-POST-04.2)
+
+El componente local `QuantityStepper` se comparte entre inscripcion inicial y confirmada. Conserva la capsula de 70 x 40 px, semantica `spinbutton`, valores minimo/maximo/actual y navegacion con flechas de teclado. Los chevrons de 18 px se ubican fuera de la capsula, a 6 px, en botones de 44 x 28 px sin superposicion; el conjunto mide 56 px de alto. Mantiene foco visible, estados deshabilitados y hover discreto, sin introducir animaciones.
+
+El selector no envia solicitudes al modificar el borrador. Solo muestra `Modificar reserva`, a todo el ancho y sin separador, texto de cambio pendiente ni boton Descartar, cuando hay una reduccion pendiente. Restaurar la cantidad confirmada con las flechas oculta la accion. `OwnReservationChange` conserva revision explicita y advertencias; confirma mediante `useUpdateReservationPlaces` y `retainedPlacesSchema`. La accion `Cancelar` descarta la modificacion provisional, restaura la cantidad confirmada y devuelve el foco al selector, sin actualizar ni cancelar la reserva.
+
+La cantidad confirmada proviene de la API y el borrador depende de su version. Una actualizacion externa invalida la revision anterior. Se evitan duplicados durante el procesamiento; exito sincroniza cantidad y disponibilidad con los hooks existentes. Los errores mantienen la reserva confirmada y ofrecen revision o reintento segun el conflicto. No se agregan actualizaciones optimistas.
+
+`reservation-error.tsx` centraliza mensajes locales por codigo para inscripcion, modificacion y cancelacion propia. Muestra icono, tratamiento semantico de error y explicacion accionable; el conflicto diario ofrece `Ver mis partidos`. Los errores inesperados conservan el mensaje seguro del cliente HTTP. No modifica contratos, autenticacion, cancelacion, lista de espera ni reglas del servidor.
+
+Validacion del resultado aprobado: lint y tipos del repositorio; build web y API; 322 pruebas unitarias de frontend, 91 de backend, 50 focalizadas incluidas en la suite web y seis escenarios de navegador con API/PostgreSQL aislados. Se verificaron inscripcion, restauracion provisional, confirmacion, reduccion hasta uno, cancelacion, recuperacion ante error, recarga de sesion, cupos protegidos y gestion del organizador. La revision visual cubre 375 y 1440 px en temas claro y oscuro, sin desbordamientos. La aprobacion visual y autorizacion de commits se recibieron el 4 de diciembre de 2026.
+
+### Confirmaciones propias (UI-POST-04.3)
+
+La revision usa el titulo `Confirmá la modificación` y compara horizontalmente reserva actual y nueva reserva, con cantidades reales, singular/plural y flecha decorativa. La nueva cantidad utiliza el acento del detalle. Mientras se revisa, la cantidad confirmada se muestra como salida de solo lectura; el Pill Stepper editable conserva sus controles y limites originales.
+
+Las consecuencias se agrupan en un aviso discreto con icono. La aclaracion del titular conserva su contenido con jerarquia secundaria. Las acciones de confirmar y cancelar la modificacion se apilan a todo el ancho, con separacion uniforme. `onCancel` descarta el borrador; `onClose` mantiene los cierres internos existentes por recarga o cantidad sin cambios. Confirmar conserva validacion, payload, manejo de errores y restricciones existentes.
+
+`CancelReservation` presenta la confirmacion de cancelacion total dentro de un contenedor con padding, borde y esquinas redondeadas. Reutiliza los estilos locales del aviso y de las acciones verticales. Mantiene textos, foco, bloqueo durante el envio, reintento, acciones `Confirmar cancelación`/`Volver` y permisos. No modifica la cancelacion del organizador.
+
+### Historial propio (UI-POST-05)
+
+`ReservationHistory` agrupa cada registro con fondo suave, borde y espaciado local. La primera fila alinea estado con icono semantico y cantidad; la segunda alinea fecha secundaria y `Ver bajas`, con distribucion flexible en mobile. Conserva fecha de cancelacion, motivo y todos los datos anteriores. `Ver bajas` mantiene condiciones, consulta diferida y manejadores, con accion compacta, icono y chevron de expansion. `ReservationCancellations` mejora separacion y alineacion de los movimientos.
+
+Ambos listados reutilizan las clases locales de paginacion compacta de UI-POST-03: chevrons de 44 x 44 px, etiquetas accesibles, controles centrados y estados deshabilitados. Se muestra `Página X de Y` usando los totales existentes cuando son validos y `Página X` en otro caso. No existe un componente compartido compatible que extraer; no se refactoriza la paginacion general. No cambian consultas, contratos, orden, tamanos de pagina, privacidad ni comportamiento del acordeon principal.
+
+La validacion incluye pruebas de componentes del historial, movimientos y panel, y seis escenarios Chromium con API/PostgreSQL aislados. Se verificaron vacios, estados, bajas, paginacion, foco, cancelacion del borrador sin mutacion, confirmacion, errores y cancelacion total. Las capturas cubren 375 y 1440 px en temas claro y oscuro, sin desbordamientos. Tambien se ejecutaron lint, tipos y build. El usuario aprobo los ajustes y solicito los commits el 5 de diciembre de 2026. No se modifican contratos ni backend y no se despliega a produccion.
 
 ### Historial y pruebas
 

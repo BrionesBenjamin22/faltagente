@@ -18,6 +18,14 @@ function Invoke-AzureJson {
   }
 }
 
+function Invoke-ApplicationInsightsQuery {
+  param([string]$Name, [string]$ResourceGroup, [string]$SubscriptionId, [string]$Query)
+  $appId = Invoke-AzureJson @('resource','show','--resource-type','Microsoft.Insights/components','--name',$Name,'--resource-group',$ResourceGroup,'--subscription',$SubscriptionId,'--query','properties.AppId')
+  if ($appId -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$') { throw 'Application Insights application ID is invalid.' }
+  $encoded = [Uri]::EscapeDataString($Query).Replace('(', '%28').Replace(')', '%29').Replace("'", '%27')
+  return Invoke-AzureJson @('rest','--method','get','--url',"https://api.applicationinsights.io/v1/apps/$appId/query?query=$encoded",'--resource','https://api.applicationinsights.io')
+}
+
 function Assert-ValidationTarget {
   param([string]$SubscriptionId, [string]$AppName)
   if ($SubscriptionId -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$') { throw 'An explicit subscription UUID is required.' }
@@ -109,7 +117,7 @@ function Read-FlexQuotaEvidence {
     [Parameter(Mandatory)][string]$SubscriptionId,
     [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow
   )
-  try { $evidence = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path) | ConvertFrom-Json }
+  try { $evidence = ConvertFrom-JsonPreservingDateStrings ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path)) }
   catch { throw 'Quota evidence must be an existing JSON file.' }
   foreach ($field in @('subscriptionId', 'region', 'availableMemoryMb', 'checkedAt', 'source', 'reference')) {
     if ($null -eq $evidence.PSObject.Properties[$field]) { throw "Quota evidence is missing $field." }
@@ -170,10 +178,40 @@ function Assert-MainRelease {
 
 function Assert-ProductionTarget {
   param([string]$SubscriptionId, [string]$AppName, [string]$VaultName)
-  Assert-ValidationTarget $SubscriptionId $AppName
-  if ($AppName -cne 'falta-gente-val-88b74fe6' -or $VaultName -cne 'fg-val-kv-88b74fe6') {
-    throw 'Production must reuse the explicitly approved Function App and Key Vault.'
+  if ($SubscriptionId -notmatch '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$') { throw 'An explicit subscription UUID is required.' }
+  if ($AppName -notmatch '^falta-gente-[a-z0-9-]{3,48}$' -or $VaultName -notmatch '^[a-z0-9-]{3,24}$') {
+    throw 'Production Function App and Key Vault names must be explicit valid Azure resource names.'
   }
+}
+
+function Read-KeyVaultSecretMetadata {
+  param([Parameter(Mandatory)][string]$SubscriptionId, [Parameter(Mandatory)][string]$VaultName, [Parameter(Mandatory)][string]$SecretName)
+  $versions = Invoke-AzureJson @('keyvault','secret','list-versions','--subscription',$SubscriptionId,'--vault-name',$VaultName,'--name',$SecretName)
+  $ordered = foreach ($version in @($versions)) {
+    $created = $null
+    try {
+      $rawCreated = $version.attributes.created
+      if ($rawCreated -is [DateTimeOffset]) { $created = $rawCreated }
+      elseif ($rawCreated -is [DateTime]) { $created = [DateTimeOffset]$rawCreated }
+      elseif ($rawCreated -is [string] -and $rawCreated -match '^\d{4}-\d{2}-\d{2}T') { $created = [DateTimeOffset]::Parse($rawCreated, [Globalization.CultureInfo]::InvariantCulture) }
+      elseif ($rawCreated -is [byte] -or $rawCreated -is [int16] -or $rawCreated -is [int32] -or $rawCreated -is [int64]) { $created = [DateTimeOffset]::FromUnixTimeSeconds([long]$rawCreated) }
+      else { throw 'unsupported created type' }
+    } catch { throw "Key Vault version metadata has an invalid created time for $SecretName." }
+    [PSCustomObject]@{ Version=$version; Created=$created }
+  }
+  $latest = $ordered | Sort-Object Created -Descending | Select-Object -First 1
+  $valueProperty = if ($latest) { $latest.Version.PSObject.Properties['value'] } else { $null }
+  if (-not $latest -or $latest.Version.attributes.enabled -ne $true -or -not $latest.Version.id -or ($valueProperty -and $valueProperty.Value)) {
+    throw "The latest Key Vault version metadata is disabled, missing, or unexpectedly value-bearing for $SecretName."
+  }
+  $latest = $latest.Version
+  return $latest
+}
+
+function Assert-ActiveProductionApp {
+  param($App)
+  Assert-PublishFlexApp $App $true
+  if ($App.enabled -ne $true) { throw 'Production deployment requires the existing Function App to be active.' }
 }
 
 function Assert-NeonTarget {
@@ -183,13 +221,22 @@ function Assert-NeonTarget {
   }
 }
 
+function ConvertFrom-JsonPreservingDateStrings {
+  param([string]$Json)
+  $command = Get-Command ConvertFrom-Json -CommandType Cmdlet
+  if ($command.Parameters.ContainsKey('DateKind')) {
+    return $Json | ConvertFrom-Json -DateKind String
+  }
+  return $Json | ConvertFrom-Json
+}
+
 function Read-NeonTargetEvidence {
   param([string]$Path, [string]$BranchId, [string]$EndpointId, [string]$DatabaseName, [string]$ProjectId, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
   Assert-NeonTarget $BranchId $EndpointId $DatabaseName
   if ($BranchId -ceq 'br-floral-brook-b6s0r9fg' -or $EndpointId -ceq 'ep-raspy-dew-b664weuy') {
     throw 'The known isolated Azure validation branch and endpoint cannot be used as production.'
   }
-  try { $evidence = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path) | ConvertFrom-Json }
+  try { $evidence = ConvertFrom-JsonPreservingDateStrings ([IO.File]::ReadAllText((Resolve-Path -LiteralPath $Path).Path)) }
   catch { throw 'Supply nonsecret production target evidence recorded from Neon, separate from Key Vault metadata.' }
   foreach ($field in @('source', 'projectId', 'branchId', 'endpointId', 'databaseName', 'hostname', 'checkedAt')) {
     if (-not $evidence.PSObject.Properties[$field]) { throw "Neon target evidence is missing $field." }
@@ -251,29 +298,105 @@ function Assert-NonDestructiveTerraformPlan {
   }
 }
 
-function Publish-ArmFunctionPackage {
-  param([string]$SubscriptionId, [string]$AppName, [string]$AppId, [string]$PackagePath)
-  # Caller verifies environment, database metadata and app state before this write.
-  $suffix = $AppName.Substring($AppName.Length - 8)
-  $names = Invoke-AzureJson @('functionapp','config','appsettings','list','--subscription',$SubscriptionId,'-g','rg-desarrollo-cloud','-n',$AppName,'--query','[].name')
-  if (Test-LegacyHostStorageSetting $names) {
-    $null = Invoke-AzureJson @('functionapp','config','appsettings','delete','--subscription',$SubscriptionId,'-g','rg-desarrollo-cloud','-n',$AppName,'--setting-names','AzureWebJobsStorage')
+function Read-ActiveKuduDeployment {
+  param([Parameter(Mandatory)][string]$StorageAccountName, [Parameter(Mandatory)][string]$PackageContainer,
+    [Parameter(Mandatory)][string]$KuduStateBlobName)
+  if ($KuduStateBlobName -notmatch '^kudu-state-[0-9a-f]{64}\.json$') { throw 'An explicit Kudu state blob name is required.' }
+  $path = Join-Path ([IO.Path]::GetTempPath()) ('falta-gente-kudu-state-' + [guid]::NewGuid().ToString('N') + '.json')
+  try {
+    $null = & az storage blob download --account-name $StorageAccountName --container-name $PackageContainer --name $KuduStateBlobName --auth-mode login --file $path --overwrite --no-progress --only-show-errors --output none 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $path -PathType Leaf)) { throw 'Kudu state blob read failed.' }
+    try { $state = [IO.File]::ReadAllText($path) | ConvertFrom-Json }
+    catch { throw 'Kudu state metadata is invalid JSON.' }
+    $id = [string]$state.ActiveDeploymentId
+    if (-not $id -or $state.LatestDeploymentId -cne $id) { throw 'Kudu active and latest deployment identifiers do not match.' }
+    $recordProperty = $state.Deployments.PSObject.Properties[$id]
+    if (-not $recordProperty) { throw 'Kudu active deployment record is missing.' }
+    $record = $recordProperty.Value
+    if ($record.Id -cne $id -or $record.Status -ne 4 -or $record.Complete -ne $true) { throw 'Kudu active deployment is not complete and successful.' }
+    $packageUri = $null
+    if (-not [Uri]::TryCreate([string]$record.SourcePackageUri, [UriKind]::Absolute, [ref]$packageUri) -or
+      $packageUri.Host -cne "$StorageAccountName.blob.core.windows.net" -or $packageUri.Query.Length -lt 2 -or $packageUri.Fragment) {
+      throw 'Kudu source package metadata is not a private Azure package URI.'
+    }
+    $prefix = "/$PackageContainer/"
+    if (-not $packageUri.AbsolutePath.StartsWith($prefix, [StringComparison]::Ordinal)) { throw 'Kudu source package is outside the private package container.' }
+    $packageBlob = [Uri]::UnescapeDataString($packageUri.AbsolutePath.Substring($prefix.Length))
+    if (-not $packageBlob -or $packageBlob.Contains('/') -or $packageBlob -notmatch '^release-[0-9a-f]{32}\.zip$') { throw 'Kudu source package name is invalid.' }
+    $startTime = [DateTimeOffset]::MinValue
+    if (-not [DateTimeOffset]::TryParse([string]$record.StartTime, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::AssumeUniversal, [ref]$startTime)) { throw 'Kudu active deployment start time is invalid.' }
+    return [PSCustomObject]@{ Id = $id; StartTime = $startTime; PackageBlob = $packageBlob }
+  } catch { throw 'Kudu deployment metadata could not be verified; response suppressed.' }
+  finally { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force } }
+}
+
+function Assert-NewActiveKuduDeployment {
+  param([Parameter(Mandatory)][string]$StorageAccountName, [Parameter(Mandatory)][string]$PackageContainer,
+    [Parameter(Mandatory)][string]$KuduStateBlobName, [Parameter(Mandatory)][string]$ExpectedPackageBlob,
+    [string]$PreviousDeploymentId, [Parameter(Mandatory)][DateTimeOffset]$PublishStartedAt)
+  $active = Read-ActiveKuduDeployment $StorageAccountName $PackageContainer $KuduStateBlobName
+  if ($active.Id -ceq $PreviousDeploymentId) { throw 'Kudu still reports the prior package as active.' }
+  if ($null -eq $active.StartTime -or $active.StartTime -lt $PublishStartedAt.AddSeconds(-5)) {
+    throw 'Kudu active package metadata does not prove a deployment completed for this publication.'
   }
-  $storage = 'faltagenteval' + $suffix
+  if ($active.PackageBlob -cne $ExpectedPackageBlob) { throw 'Kudu active deployment source package does not match the package just published.' }
+  return $active
+}
+
+function Publish-ArmFunctionPackage {
+  param([string]$SubscriptionId, [string]$AppName, [string]$AppId, [string]$PackagePath,
+    [string]$StorageAccountName, [string]$ResourceGroup = 'rg-desarrollo-cloud', [string]$PackageContainer = 'packages',
+    [Parameter(Mandatory)][string]$KuduStateBlobName)
+  # Caller verifies environment, database metadata and app state before this write.
+  if ([string]::IsNullOrWhiteSpace($StorageAccountName)) {
+    $suffix = $AppName.Substring($AppName.Length - 8)
+    $StorageAccountName = 'faltagenteval' + $suffix
+  }
+  if ($StorageAccountName -notmatch '^[a-z0-9]{3,24}$' -or $PackageContainer -notmatch '^[a-z0-9-]{3,63}$') {
+    throw 'Production package storage target is invalid.'
+  }
+  $names = Invoke-AzureJson @('functionapp','config','appsettings','list','--subscription',$SubscriptionId,'-g',$ResourceGroup,'-n',$AppName,'--query','[].name')
+  if (Test-LegacyHostStorageSetting $names) {
+    $null = Invoke-AzureJson @('functionapp','config','appsettings','delete','--subscription',$SubscriptionId,'-g',$ResourceGroup,'-n',$AppName,'--setting-names','AzureWebJobsStorage')
+  }
   $blob = 'release-' + [guid]::NewGuid().ToString('N') + '.zip'
-  $null = Invoke-AzureJson @('storage','blob','upload','--subscription',$SubscriptionId,'--account-name',$storage,'--container-name','packages','--name',$blob,'--file',(Resolve-Path -LiteralPath $PackagePath).Path,'--auth-mode','login','--no-progress')
+  $null = Invoke-AzureJson @('storage','blob','upload','--subscription',$SubscriptionId,'--account-name',$StorageAccountName,'--container-name',$PackageContainer,'--name',$blob,'--file',(Resolve-Path -LiteralPath $PackagePath).Path,'--auth-mode','login','--no-progress')
   $expiry = (Get-Date).ToUniversalTime().AddMinutes(30).ToString('yyyy-MM-ddTHH:mmZ')
   $sas = $null; $token = $null; $body = $null
   try {
-    $sas = Invoke-AzureJson @('storage','blob','generate-sas','--subscription',$SubscriptionId,'--account-name',$storage,'--container-name','packages','--name',$blob,'--permissions','r','--expiry',$expiry,'--https-only','--auth-mode','login','--as-user')
+    $sas = Invoke-AzureJson @('storage','blob','generate-sas','--subscription',$SubscriptionId,'--account-name',$StorageAccountName,'--container-name',$PackageContainer,'--name',$blob,'--permissions','r','--expiry',$expiry,'--https-only','--auth-mode','login','--as-user')
     $token = (Invoke-AzureJson @('account','get-access-token','--subscription',$SubscriptionId,'--resource','https://management.azure.com')).accessToken
     if ([string]::IsNullOrWhiteSpace($sas) -or [string]::IsNullOrWhiteSpace($token)) { throw 'Unable to authenticate deployment.' }
-    $body = @{ properties = @{ packageUri = "https://$storage.blob.core.windows.net/packages/${blob}?$sas"; type = 'zip'; restart = $true } } | ConvertTo-Json -Compress
+    $before = Read-ActiveKuduDeployment $StorageAccountName $PackageContainer $KuduStateBlobName
+    $publishStartedAt = [DateTimeOffset]::UtcNow
+    $body = @{ properties = @{ packageUri = "https://$StorageAccountName.blob.core.windows.net/$PackageContainer/${blob}?$sas"; type = 'zip'; restart = $true } } | ConvertTo-Json -Compress
     $uri = "https://management.azure.com${AppId}/extensions/onedeploy?api-version=2023-12-01"
     try { $response = Invoke-WebRequest -Method Put -Uri $uri -Headers @{ Authorization = "Bearer $token" } -ContentType 'application/json' -Body $body -UseBasicParsing }
     catch { throw 'ARM deployment request failed; response suppressed to protect credentials.' }
-    if ($response.StatusCode -notin @(200, 201, 202)) { throw 'ARM deployment was not accepted.' }
-    Write-Output ("ARM deployment accepted (HTTP {0}); verify deployment completion and health." -f $response.StatusCode)
+    if ($response.StatusCode -in @(200, 201)) {
+      $active = Assert-NewActiveKuduDeployment $StorageAccountName $PackageContainer $KuduStateBlobName $blob $before.Id $publishStartedAt
+      return [PSCustomObject]@{ operationId = $active.Id; packageBlob = $blob; status = 'Succeeded' }
+    }
+    if ($response.StatusCode -ne 202) { throw 'ARM deployment was not accepted.' }
+    $pollUrl = $response.Headers['Azure-AsyncOperation']
+    if (-not $pollUrl) { $pollUrl = $response.Headers['Location'] }
+    if (-not $pollUrl -or $pollUrl -notmatch '^https://management\.azure\.com/') { throw 'ARM did not return a verifiable asynchronous operation URL.' }
+    $deadline = [DateTimeOffset]::UtcNow.AddMinutes(10)
+    do {
+      Start-Sleep -Seconds 10
+      try { $poll = Invoke-WebRequest -Method Get -Uri $pollUrl -Headers @{ Authorization = "Bearer $token" } -UseBasicParsing }
+      catch { throw 'ARM deployment status could not be verified; response suppressed.' }
+      try { $operation = $poll.Content | ConvertFrom-Json }
+      catch { throw 'ARM deployment status was unreadable; response suppressed.' }
+      $state = $operation.status
+      if (-not $state) { $state = $operation.properties.provisioningState }
+      if ($state -in @('Failed', 'Canceled', 'Cancelled')) { throw 'ARM package deployment failed; inspect the operation in Azure.' }
+      if ($state -eq 'Succeeded') {
+        $active = Assert-NewActiveKuduDeployment $StorageAccountName $PackageContainer $KuduStateBlobName $blob $before.Id $publishStartedAt
+        return [PSCustomObject]@{ operationId = $active.Id; packageBlob = $blob; status = 'Succeeded' }
+      }
+      if ([DateTimeOffset]::UtcNow -ge $deadline) { throw 'ARM package deployment completion timed out.' }
+    } while ($true)
   }
   finally { $sas = $null; $token = $null; $body = $null }
 }
