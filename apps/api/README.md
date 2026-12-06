@@ -119,3 +119,7 @@ La topología base usa `NODE_ENV=production`, exige frontend HTTPS y email confi
 Contrato, validaciones, persistencia, permisos y coordinación futura con reservas: [MATCH-PUBLICATION.md](MATCH-PUBLICATION.md).
 
 Gestion de partidos: [contratos de edicion y cancelacion](MATCH-MANAGEMENT.md).
+
+## Compatibilidad con los ajustes visuales de sesión y tema
+
+El aviso frontend de sesión finalizada se oculta a los 10 segundos y el éxito de recuperación usa feedback de 3 segundos. Su visibilidad no produce refresh ni logout: las acciones explícitas conservan los endpoints existentes, CSRF, cookies y validaciones de sesión. La migración de `hyt-theme-v1` a `falta-gente-theme-v1` pertenece exclusivamente a localStorage del navegador y no contiene identidad ni credenciales. No hay cambios de payloads, permisos, modelos, relaciones, errores, historial backend, migraciones ni seeds para estos ajustes. El comportamiento visual y sus pruebas se documentan en [FRONTEND.md](../web/FRONTEND.md).

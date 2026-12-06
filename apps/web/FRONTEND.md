@@ -47,7 +47,7 @@ TanStack Query gestiona estado remoto; `useLocations` reutiliza el catálogo. Re
 
 `Shell` monta una única instancia de `components/back-to-top.tsx`: muestra Volver arriba al alcanzar una altura de pantalla, abajo a la derecha, con área táctil de 48 por 48 px y separación del área segura. `back-to-top.module.css` usa los tokens del tema y una capa inferior a menús y notificaciones. La activación desplaza al inicio suavemente, o de inmediato con movimiento reducido. Por teclado devuelve el foco a la marca sin otro desplazamiento. El componente mantiene sólo el booleano de visibilidad, usa un listener pasivo y revisa scroll, resize y restauración de posición al cambiar de ruta; limpia listeners y el frame pendiente al desmontar.
 
-`components/account-notice.tsx` y su módulo CSS comparten la presentación de los avisos de recuperar/mantener sesión y verificar email. Separan título, descripción, acciones y feedback anunciado mediante `role=status`; en móvil las acciones se distribuyen debajo del texto. Sobre la landing, el aviso de recuperación conserva márgenes de 20 px y ancho máximo de 1080 px. `Shell` ubica el feedback dentro del aviso cuando está visible y conserva el mensaje independiente si ya desapareció. Home mantiene el reenvío de verificación, deshabilita su botón mientras envía y muestra Enviando…; el resultado queda debajo de las acciones. No cambian la autenticación, services, permisos, contratos backend, migraciones ni seeds.
+`components/account-notice.tsx` y su módulo CSS comparten la presentación de los avisos de recuperar/mantener sesión y verificar email. Separan título, descripción, acciones y feedback anunciado mediante `role=status`; en móvil las acciones se distribuyen debajo del texto. Sobre la landing, el aviso de recuperación conserva márgenes de 20 px y ancho máximo de 1080 px. `Shell` ubica el feedback de sesión dentro del aviso correspondiente. La duración del aviso de recuperación se detalla en la sección UI-POST-06. Home mantiene el reenvío de verificación, deshabilita su botón mientras envía y muestra Enviando…; el resultado queda debajo de las acciones. No cambian la autenticación, services, permisos, contratos backend, migraciones ni seeds.
 
 Las pruebas de componentes cubren menú completo, bloqueo de logout, renovación y recuperación, feedback único, reenvío pendiente, umbral de scroll, resize, navegación, limpieza, movimiento reducido y foco. La validación en navegador cubrió 320, 375, 640 y 1280 px, ambos temas, respuestas de error y reintentos con transporte de autenticación simulado; el stack Docker y los catálogos se comprobaron con servicios reales. El usuario aprobó los ajustes tras su revisión manual. El prototipo de animaciones quedó fuera de esta entrega y no hay ruta `/dev/animations`.
 
@@ -127,7 +127,7 @@ notify.info("Su perfil está incompleto.");
 notify.success("Perfil actualizado.", { id: eventId, duration: 5000 });
 ```
 
-Los ejemplos muestran la API disponible; la primera y única integración actual es logout. Las duraciones centralizadas son 4000 ms para success/info, 5000 ms para warning y 6000 ms para error. `duration` acepta un override positivo y finito cuando esté justificado. Se muestran hasta tres notificaciones activas; una cuarta descarta la más antigua, con una salida breve de 150 ms y sin cola.
+Los ejemplos muestran la API disponible; logout y recuperación exitosa de sesión utilizan este proveedor. Las duraciones centralizadas son 4000 ms para success/info, 5000 ms para warning y 6000 ms para error. `duration` acepta un override positivo y finito cuando esté justificado. Se muestran hasta tres notificaciones activas; una cuarta descarta la más antigua, con una salida breve de 150 ms y sin cola.
 
 `id` permite deduplicar la repetición accidental de un evento mientras esté activo, incluidos efectos en Strict Mode. Los eventos legítimos usan IDs distintos o dejan que se genere uno; no se deduplica por texto. Cada instancia tiene una clave interna independiente para evitar que un aviso saliente cierre uno nuevo con el mismo ID.
 
@@ -148,6 +148,16 @@ Los errores de logout y el feedback de renovación conservan su presentación in
 ### Pruebas
 
 `features/notifications/notifications.test.tsx` cubre variantes, límite activo, duraciones y override, barra, pausa combinada, cierre, deduplicación en Strict Mode, eventos legítimos y remontaje. Aísla la animación de Motion para verificar el reloj propio. `features/auth/logout-feedback.test.tsx` cubre éxito único, navegación y remontaje sin reconstrucción, fallo seguro y conservación del POST con credenciales y CSRF. La carrera de reutilización de ID durante la salida se verificó mediante revisión de código. UI-03 reserva la comprobación visual al desarrollador y no agrega capturas, regresión visual ni Playwright.
+
+## UI-POST-06: avisos de recuperación de sesión
+
+El éxito de la acción Recuperar sesión emite el texto existente «Sesión renovada correctamente.» mediante `useNotify`, con ID `session-recovery` y duración de 3000 ms. El feedback de Mantener sesión conserva su presentación inline. El cierre del toast sólo elimina feedback visual.
+
+Cuando la sesión está finalizada y `refreshAvailable` permite recuperarla, `Shell` presenta `features/auth/session-recovery-notice.tsx`, que compone `AccountNotice`, cierre accesible, progreso y transición de salida de 150 ms (sin desplazamiento con movimiento reducido). El plazo de 10 000 ms está centralizado en `session-constants.ts`. El estado y deadline del episodio viven en el proveedor raíz de sesión: renders, consultas ordinarias y remontajes de Shell no reinician el plazo ni reabren el aviso cerrado. Un nuevo episodio tras finalizar el anterior puede mostrarlo nuevamente. No se persiste su visibilidad en el navegador.
+
+El plazo no se pausa por hover ni foco. Cerrar manualmente limpia el timeout; desmontar el proveedor cancela sus recursos y desmontar el aviso limpia la actualización de progreso. Si vence mientras una recuperación está pendiente, sólo desaparece el cartel: la solicitud continúa y conserva su feedback de resultado. No se ejecuta refresh ni logout por ocultación. El aviso previo al vencimiento mantiene su comportamiento.
+
+Las pruebas con temporizadores simulados en `session-recovery-notice.test.tsx` cubren progreso, vencimiento, renders, remontajes, episodios posteriores, cierre y recuperación pendiente. `shell.test.tsx` verifica las acciones; `tests/session-recovery-notice.spec.ts` comprueba recuperación, cuenta activa, autocierre y ausencia de refresh por vencimiento visual, con respuestas API simuladas. Comprueba consola y límites de viewport a 390 y 1280 px; no sustituye pruebas de autenticación integrada. El usuario validó manualmente estos ajustes después de reiniciar el stack local. No se modifican endpoints, tokens, cookies, persistencia ni contratos backend.
 
 ## Compartir partidos
 

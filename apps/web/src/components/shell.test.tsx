@@ -6,6 +6,7 @@ import headerStyles from "./site-header.module.css";
 const state = vi.hoisted(() => ({
   session: { authenticated: false, refreshAvailable: false, user: null as { name: string } | null },
   expires: 0, now: 0, pending: false, feedback: "", refresh: vi.fn(), logout: vi.fn(),
+  recoveryNoticeVisible: false, recoveryNoticeDeadline: 0, dismissRecoveryNotice: vi.fn(),
 }));
 vi.mock("@/features/auth/session", () => ({ useSession: () => state }));
 vi.mock("@/features/notifications/notification-bell", () => ({
@@ -15,11 +16,13 @@ vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
 beforeEach(() => {
   state.session.authenticated = false; state.session.user = null; state.session.refreshAvailable = false;
   state.expires = 0; state.now = 0; state.pending = false; state.feedback = "";
+  state.recoveryNoticeVisible = false; state.recoveryNoticeDeadline = 0; state.dismissRecoveryNotice.mockReset();
   state.refresh.mockReset(); state.logout.mockReset();
 });
 
 it("groups session recovery, pending actions and feedback in one labelled notice", () => {
   state.session.refreshAvailable = true;
+  state.recoveryNoticeVisible = true; state.recoveryNoticeDeadline = Date.now() + 10_000;
   state.feedback = "Lo sentimos! No pudimos recuperar tu sesión. Intentá nuevamente.";
   const view = render(<Shell>Contenido</Shell>);
   const notice = screen.getByRole("region", { name: "Recuperá tu sesión" });

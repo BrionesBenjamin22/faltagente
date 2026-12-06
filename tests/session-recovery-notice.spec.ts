@@ -39,3 +39,45 @@ test('recovers the session in the full page, shows one dismissible notification,
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
 });
+
+test('hides the expired-session prompt after ten seconds without changing the available session', async ({ page }) => {
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  const sessionResponses: Array<{ authenticated: boolean; refreshAvailable: boolean }> = [];
+  let refreshCalls = 0;
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.route('**/auth/session', route => {
+    const session = { authenticated: false, user: null, refreshAvailable: true, accessExpiresAt: null };
+    sessionResponses.push({ authenticated: session.authenticated, refreshAvailable: session.refreshAvailable });
+    return route.fulfill({ json: session });
+  });
+  await page.route('**/notifications/unread-count', route => route.fulfill({ json: { unreadCount: 0 } }));
+  await page.route('**/matches?*', route => route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 9, hasMore: false } }));
+  await page.route('**/auth/refresh', async route => {
+    refreshCalls += 1;
+    await route.fulfill({ json: { message: 'OK' } });
+  });
+
+  await page.goto('/');
+  const notice = page.getByRole('region', { name: 'Recuperá tu sesión' });
+  await expect(notice).toBeVisible();
+  for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 900 }]) {
+    await page.setViewportSize(viewport);
+    const bounds = await notice.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width);
+    await expect(page.getByRole('button', { name: 'Cerrar aviso de sesión' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath(`session-recovery-${viewport.width}.png`) });
+  }
+  await expect(notice).toBeHidden({ timeout: 12_000 });
+
+  expect(refreshCalls).toBe(0);
+  expect(sessionResponses.length).toBeGreaterThan(0);
+  expect(sessionResponses.every(session => !session.authenticated && session.refreshAvailable)).toBe(true);
+  await expect(page.locator('#contenido').getByRole('link', { name: 'Ingresar' })).toBeVisible();
+  expect(pageErrors).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+});
