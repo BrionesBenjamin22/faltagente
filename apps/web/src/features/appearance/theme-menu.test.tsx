@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Appearance } from "./appearance";
 import { ThemeMenu } from "./theme-menu";
 
-const storageKey = "hyt-theme-v1";
+const storageKey = "falta-gente-theme-v1";
+const legacyStorageKey = "hyt-theme-v1";
 const themes = [
   { value: "light", label: "Claro", icon: "lucide-sun" },
   { value: "dark", label: "Oscuro", icon: "lucide-moon" },
@@ -15,6 +16,7 @@ beforeEach(() => {
   delete document.documentElement.dataset.theme;
   document.documentElement.style.colorScheme = "";
 });
+afterEach(() => vi.restoreAllMocks());
 
 function openMenu() {
   const trigger = screen.getByRole("button", { name: /Cambiar tema/ });
@@ -98,4 +100,75 @@ it("uses system for an invalid stored value and responds to changes from another
     window.dispatchEvent(new StorageEvent("storage", { key: storageKey, newValue: "dark" }));
   });
   expect(screen.getByRole("button", { name: "Cambiar tema: Oscuro" })).toBeInTheDocument();
+});
+
+it.each(["light", "dark", "system"] as const)("migrates the legacy %s preference to the Falta Gente key", value => {
+  localStorage.setItem(legacyStorageKey, value);
+  render(<ThemeMenu />);
+  expect(localStorage.getItem(storageKey)).toBe(value);
+  expect(localStorage.getItem(legacyStorageKey)).toBeNull();
+  expect(screen.getByRole("button", { name: `Cambiar tema: ${value === "light" ? "Claro" : value === "dark" ? "Oscuro" : "Sistema"}` })).toBeInTheDocument();
+});
+
+it("keeps the current key authoritative and removes the old key after its value is persisted", () => {
+  localStorage.setItem(storageKey, "light");
+  localStorage.setItem(legacyStorageKey, "dark");
+  render(<ThemeMenu />);
+  expect(screen.getByRole("button", { name: "Cambiar tema: Claro" })).toBeInTheDocument();
+  expect(localStorage.getItem(storageKey)).toBe("light");
+  expect(localStorage.getItem(legacyStorageKey)).toBeNull();
+});
+
+it("keeps the legacy preference when migration storage writes are blocked, then migrates after storage recovers", () => {
+  localStorage.setItem(legacyStorageKey, "dark");
+  const setItem = Storage.prototype.setItem;
+  const setSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+    if (key === storageKey) throw new Error("Blocked");
+    return setItem.call(this, key, value);
+  });
+  const view = render(<ThemeMenu />);
+  expect(screen.getByRole("button", { name: "Cambiar tema: Oscuro" })).toBeInTheDocument();
+  expect(localStorage.getItem(storageKey)).toBeNull();
+  expect(localStorage.getItem(legacyStorageKey)).toBe("dark");
+
+  setSpy.mockRestore();
+  act(() => window.dispatchEvent(new StorageEvent("storage", { key: legacyStorageKey, newValue: "dark" })));
+  expect(localStorage.getItem(storageKey)).toBe("dark");
+  expect(localStorage.getItem(legacyStorageKey)).toBeNull();
+  view.unmount();
+});
+
+it("keeps system preference synchronized with device color scheme changes", () => {
+  let prefersDark = false;
+  const media = new EventTarget() as unknown as MediaQueryList;
+  Object.defineProperty(media, "matches", { get: () => prefersDark });
+  Object.defineProperty(media, "media", { value: "(prefers-color-scheme: dark)" });
+  Object.defineProperty(media, "onchange", { value: null, writable: true });
+  vi.spyOn(window, "matchMedia").mockReturnValue(media);
+  localStorage.setItem(storageKey, "system");
+  render(<ThemeMenu />);
+  expect(screen.getByRole("button", { name: "Cambiar tema: Sistema" })).toBeInTheDocument();
+  expect(document.documentElement.dataset.theme).toBe("light");
+  act(() => { prefersDark = true; media.dispatchEvent(new Event("change")); });
+  expect(document.documentElement.dataset.theme).toBe("dark");
+});
+
+it("keeps an in-memory theme choice when persisting the new key fails", () => {
+  localStorage.setItem(storageKey, "light");
+  const setItem = Storage.prototype.setItem;
+  const setSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key: string, value: string) {
+    if (key === storageKey) throw new Error("Blocked");
+    return setItem.call(this, key, value);
+  });
+  const view = render(<><ThemeMenu /><Appearance /></>);
+  openMenu();
+  fireEvent.click(screen.getByRole("menuitemradio", { name: "Oscuro" }));
+  expect(localStorage.getItem(storageKey)).toBe("light");
+  expect(document.documentElement.dataset.theme).toBe("dark");
+  expect(screen.getByRole("radio", { name: "Oscuro" })).toBeChecked();
+
+  setSpy.mockRestore();
+  act(() => window.dispatchEvent(new StorageEvent("storage", { key: storageKey, newValue: "light" })));
+  expect(screen.getByRole("button", { name: "Cambiar tema: Claro" })).toBeInTheDocument();
+  view.unmount();
 });

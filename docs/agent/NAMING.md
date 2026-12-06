@@ -15,10 +15,14 @@ El cambio de marca no migra sesiones ni datos. Estos identificadores heredados s
 | Cookies `furvo-access`, `furvo-refresh`, `furvo-browser` y variantes `__Host-` | Mantener sesiones y vinculación CSRF existentes. |
 | JWT `issuer=hyt-api`, `audience=hyt-web` | Validar tokens ya emitidos. |
 | Prefijo determinista del seed `hyt:` | Conservar UUIDs y evitar duplicar datos al repetir el seed. |
-| Preferencia `hyt-theme-v1` y evento `hyt-theme-change` | Mantener la preferencia guardada y sincronización del tema. |
+| Evento `hyt-theme-change` | Mantener la sincronización del tema entre componentes existentes. |
 | Rol PostgreSQL existente `hyt` | Conservar permisos y propiedad de los datos; el nombre de la base ya no usa esta denominación. |
 
 Los nombres concretos registrados en evidencia histórica de Docker se conservan como hechos de esas ejecuciones. Los comandos operativos vigentes usan la nueva convención; la evidencia histórica no es una plantilla de configuración.
+
+## Preferencia visual del navegador
+
+La preferencia de tema usa `falta-gente-theme-v1` en localStorage. El usuario autorizó su migración desde `hyt-theme-v1`: tanto el script previo al pintado como el runtime conservan `light`, `dark` o `system`, priorizan un valor válido de la clave nueva y eliminan la antigua sólo después de confirmar la persistencia nueva. Si falla la escritura, mantienen la preferencia anterior disponible; una selección nueva puede continuar en memoria cuando storage está bloqueado. No son cookies ni datos de autenticación. El evento `hyt-theme-change` conserva su nombre por compatibilidad.
 
 ## Identidad Docker de desarrollo
 

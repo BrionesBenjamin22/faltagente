@@ -209,21 +209,21 @@ it("requires matching password confirmation then revokes the session and redirec
   expect(fetchMock.mock.calls.find(([url]) => url.endsWith("/auth/password/change"))?.[1].body).toBe(JSON.stringify({ currentPassword: "una contraseña previa", newPassword: "una contraseña nueva" }));
 });
 it("persists only the appearance preference and applies dark/light themes", () => {
-  localStorage.removeItem("hyt-theme-v1");
+  localStorage.removeItem("falta-gente-theme-v1");
   render(<Appearance />);
   fireEvent.click(screen.getByRole("radio", { name: "Oscuro" }));
   expect(document.documentElement.dataset.theme).toBe("dark");
-  expect(localStorage.getItem("hyt-theme-v1")).toBe("dark");
+  expect(localStorage.getItem("falta-gente-theme-v1")).toBe("dark");
   fireEvent.click(screen.getByRole("radio", { name: "Claro" }));
   expect(document.documentElement.dataset.theme).toBe("light");
   fireEvent.click(screen.getByRole("radio", { name: "Sistema" }));
   expect(screen.getByRole("radio", { name: "Sistema" })).toBeChecked();
-  localStorage.removeItem("hyt-theme-v1");
+  localStorage.removeItem("falta-gente-theme-v1");
 });
 it("keeps appearance usable when browser storage is blocked", () => {
   const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("Blocked"); });
   const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Blocked"); });
-  try { render(<Appearance />); fireEvent.click(screen.getByRole("radio", { name: "Oscuro" })); expect(document.documentElement.dataset.theme).toBe("dark"); expect(screen.getByRole("radio", { name: "Oscuro" })).toBeChecked(); } finally { get.mockRestore(); set.mockRestore(); }
+  try { render(<Appearance />); fireEvent.click(screen.getByRole("radio", { name: "Oscuro" })); expect(document.documentElement.dataset.theme).toBe("dark"); expect(screen.getByRole("radio", { name: "Oscuro" })).toBeChecked(); } finally { get.mockRestore(); set.mockRestore(); window.dispatchEvent(new StorageEvent("storage", { key: "falta-gente-theme-v1", newValue: null })); }
 });
 it("opens the account menu by keyboard and exposes only implemented destinations", async () => {
   render(<Providers><AccountMenu /></Providers>);
