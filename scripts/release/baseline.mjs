@@ -45,7 +45,10 @@ export function validateBaselineEvidence(evidence, packageBytes, baseline = BASE
   exact(evidence.vercel?.target, 'production', 'Vercel deployment target');
   exact(evidence.vercel?.meta?.githubCommitSha, baseline.commit, 'Vercel source commit');
   if (!/^https:\/\/[a-z0-9.-]+\.vercel\.app$/.test(evidence.vercel?.url ?? '')) fail('Vercel production URL is invalid.');
-  exact(evidence.vercel?.meta?.urlHostname, new URL(baseline.vercelDeploymentUrl).hostname, 'Vercel deployment hostname metadata');
+  // url is the provider's canonical deployment address; custom meta fields may be absent.
+  if (evidence.vercel?.meta?.urlHostname !== undefined) {
+    exact(evidence.vercel.meta.urlHostname, new URL(baseline.vercelDeploymentUrl).hostname, 'Vercel deployment hostname metadata');
+  }
   exact(evidence.vercel?.url, baseline.vercelDeploymentUrl, 'Vercel deployment URL');
 
   const state = evidence.privateState;

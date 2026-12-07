@@ -21,6 +21,8 @@ Baseline, publicación y rollback fijan `azure/login` al commit `a65d910e8af852a
 
 El baseline consulta la Function App mediante `Invoke-AzureJson`, que distingue fallos de Azure CLI sin mostrar su respuesta completa. Reutiliza `ConvertTo-FunctionAppState` para admitir `defaultHostName` en la raíz o dentro de `properties`, manteniendo la comparación exacta del nombre y dominio aprobados. `deployment.test.ps1` ejecuta el bloque real del workflow con respuestas ficticias planas, anidadas, contradictorias y errores del CLI. La incompatibilidad del formato anidado se reproduce offline; no se afirma que ese fuera el formato de la ejecución remota fallida ni que el baseline productivo ya esté registrado.
 
+La identidad del despliegue Vercel se valida contra su URL canónica exacta, ID, proyecto, commit, estado `READY` y target `production`. `meta.urlHostname` es un metadato opcional: su ausencia no bloquea el baseline; si está presente debe coincidir con el hostname aprobado. `release-baseline.test.mjs` cubre ausencia, coincidencia y contradicción del metadato, así como el rechazo de otro despliegue, otra URL o una URL con parámetros.
+
 Los smokes productivos no crean usuarios ni fixtures. Verifican salud, catálogo, sesión anónima y protecciones de cookies, Origin y CSRF. No hay nuevos endpoints públicos.
 
 ## Activación y evidencia pendientes

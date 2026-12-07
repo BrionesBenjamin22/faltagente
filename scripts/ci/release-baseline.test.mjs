@@ -34,7 +34,7 @@ function evidence() {
       projectId: baseline.vercelProjectId,
       readyState: 'READY',
       target: 'production',
-      meta: { githubCommitSha: baseline.commit, urlHostname: new URL(baseline.vercelDeploymentUrl).hostname },
+      meta: { githubCommitSha: baseline.commit },
       url: baseline.vercelDeploymentUrl,
     },
     privateState: {},
@@ -45,6 +45,30 @@ const validate = (input = evidence(), bytes = packageBytes) => validateBaselineE
 
 test('accepts verified baseline evidence when the private registry is empty', () => {
   assert.deepEqual(validate(), { mode: 'initialize', digest });
+});
+
+test('accepts canonical Vercel URL without optional hostname metadata and rejects conflicting metadata', () => {
+  const withoutMetadata = evidence();
+  assert.equal(Object.hasOwn(withoutMetadata.vercel.meta, 'urlHostname'), false);
+  assert.deepEqual(validate(withoutMetadata), { mode: 'initialize', digest });
+  const matchingMetadata = evidence();
+  matchingMetadata.vercel.meta.urlHostname = new URL(baseline.vercelDeploymentUrl).hostname;
+  assert.deepEqual(validate(matchingMetadata), { mode: 'initialize', digest });
+  const conflictingMetadata = evidence();
+  conflictingMetadata.vercel.meta.urlHostname = 'another-project.vercel.app';
+  assert.throws(() => validate(conflictingMetadata), /hostname metadata/);
+});
+
+test('rejects a different deployment or canonical URL even when hostname metadata is absent', () => {
+  const differentDeployment = evidence();
+  differentDeployment.vercel.id = 'another-deployment';
+  assert.throws(() => validate(differentDeployment), /Vercel deployment/);
+  const differentUrl = evidence();
+  differentUrl.vercel.url = 'https://another-project.vercel.app';
+  assert.throws(() => validate(differentUrl), /Vercel deployment URL/);
+  const unsafeUrl = evidence();
+  unsafeUrl.vercel.url = `${baseline.vercelDeploymentUrl}?token=fixture`;
+  assert.throws(() => validate(unsafeUrl), /production URL is invalid/);
 });
 
 test('rejects a candidate or CI run for another commit', () => {
