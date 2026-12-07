@@ -23,6 +23,8 @@ El baseline consulta la Function App mediante `Invoke-AzureJson`, que distingue 
 
 La identidad del despliegue Vercel se valida contra su URL canónica exacta, ID, proyecto, commit, estado `READY` y target `production`. `meta.urlHostname` es un metadato opcional: su ausencia no bloquea el baseline; si está presente debe coincidir con el hostname aprobado. `release-baseline.test.mjs` cubre ausencia, coincidencia y contradicción del metadato, así como el rechazo de otro despliegue, otra URL o una URL con parámetros.
 
+El registro privado normaliza el encabezado ETag de lectura a una única cadena entre comillas antes de enviarlo en `If-Match`; rechaza valores ausentes, múltiples o malformados sin escribir. Conserva `If-None-Match: *` exclusivamente para crear un registro inexistente y no reintenta ni fuerza sobrescrituras. Un PUT fallido distingue HTTP 412 de otros errores HTTP y fallos de transporte; los diagnósticos sólo incluyen estado HTTP y códigos de Storage de una lista permitida, sin cuerpos, tokens ni URLs. Las pruebas offline de `production-state.test.ps1` cubren encabezados de tipo `String[]`, `ready`, `abort`, conflictos sin sobrescritura y errores de autorización, servidor y red, también bajo modo estricto. Estas pruebas no acreditan la causa HTTP de una ejecución remota anterior ni recuperan operaciones productivas interrumpidas.
+
 Los smokes productivos no crean usuarios ni fixtures. Verifican salud, catálogo, sesión anónima y protecciones de cookies, Origin y CSRF. No hay nuevos endpoints públicos.
 
 ## Activación y evidencia pendientes

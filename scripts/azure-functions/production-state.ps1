@@ -32,11 +32,19 @@ try {
   $current = $null; $etag = $null
   try {
     $download = Invoke-WebRequest -Method Get -Uri $url -Headers $headers -UseBasicParsing
-    $etag = $download.Headers['ETag']
-    if (-not $etag) { throw 'Production state blob is missing its ETag.' }
+    $etagValues = @($download.Headers['ETag'])
+    if ($etagValues.Count -ne 1 -or $etagValues[0] -isnot [string] -or $etagValues[0] -notmatch '^"[^"\r\n,]+"$') {
+      throw 'Production state blob returned a missing or invalid ETag.'
+    }
+    $etag = $etagValues[0]
     $current = $download.Content | ConvertFrom-Json
   } catch {
-    if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { $current = $null }
+    $responseProperty = $_.Exception.PSObject.Properties['Response']
+    $response = if ($responseProperty) { $responseProperty.Value } else { $null }
+    $statusProperty = if ($response) { $response.PSObject.Properties['StatusCode'] } else { $null }
+    $statusCode = $null
+    if ($statusProperty) { try { $statusCode = [int]$statusProperty.Value } catch { $statusCode = $null } }
+    if ($statusCode -eq 404) { $current = $null }
     else { throw 'Could not read private production state; response suppressed.' }
   }
   if ($Action -eq 'read') {
@@ -94,7 +102,28 @@ try {
   $writeHeaders = @{ Authorization = "Bearer $token"; 'x-ms-version' = '2023-11-03'; 'x-ms-date' = [DateTime]::UtcNow.ToString('R'); 'x-ms-blob-type' = 'BlockBlob'; 'Content-Type' = 'application/json' }
   if ($etag) { $writeHeaders['If-Match'] = $etag } else { $writeHeaders['If-None-Match'] = '*' }
   try { $saved = Invoke-WebRequest -Method Put -Uri $url -Headers $writeHeaders -InFile $temp -UseBasicParsing }
-  catch { throw 'Concurrent production state update rejected; no overwrite was attempted.' }
+  catch {
+    $responseProperty = $_.Exception.PSObject.Properties['Response']
+    $response = if ($responseProperty) { $responseProperty.Value } else { $null }
+    $statusCode = $null
+    $statusProperty = if ($response) { $response.PSObject.Properties['StatusCode'] } else { $null }
+    if ($statusProperty) { try { $statusCode = [int]$statusProperty.Value } catch { $statusCode = $null } }
+    if ($statusCode -eq 412) { throw 'Production state ETag precondition failed; no overwrite was confirmed.' }
+    if ($null -ne $statusCode) {
+      $storageErrorCode = $null
+      $headersProperty = $response.PSObject.Properties['Headers']
+      if ($headersProperty -and $headersProperty.Value) {
+        try {
+          $errorCodes = @($headersProperty.Value['x-ms-error-code'])
+          $knownErrorCodes = @('AuthenticationFailed','AuthorizationFailure','AuthorizationPermissionMismatch','BlobNotFound','ConditionNotMet','ContainerNotFound','InvalidAuthenticationInfo','InvalidHeaderValue','MissingRequiredHeader','OperationTimedOut','ResourceNotFound','ServerBusy')
+          if ($errorCodes.Count -eq 1 -and $errorCodes[0] -is [string] -and $errorCodes[0] -in $knownErrorCodes) { $storageErrorCode = $errorCodes[0] }
+        } catch { $storageErrorCode = $null }
+      }
+      if ($storageErrorCode) { throw "Azure Storage rejected the production state write (HTTP $statusCode, $storageErrorCode)." }
+      throw "Azure Storage rejected the production state write (HTTP $statusCode)."
+    }
+    throw 'Could not confirm the production state write; inspect the state before retrying.'
+  }
   if ([int]$saved.StatusCode -notin @(200,201)) { throw 'Production state write did not complete.' }
   Write-Output 'Production state updated using conditional ETag validation.'
 } finally {
