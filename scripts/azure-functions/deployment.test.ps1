@@ -4,6 +4,20 @@ function Assert-Throws([scriptblock]$Action, [string]$Label) {
   try { & $Action | Out-Null } catch { return }
   throw "Expected rejection: $Label"
 }
+function Get-BaselineIdentityScriptBlock {
+  $workflowPath = Join-Path $PSScriptRoot '../../.github/workflows/production-baseline.yml'
+  $workflow = [IO.File]::ReadAllText((Resolve-Path -LiteralPath $workflowPath).Path)
+  $stepMarker = '      - name: Read active Azure deployment and download its original package'
+  $stepStart = $workflow.IndexOf($stepMarker, [StringComparison]::Ordinal)
+  $startMarker = "          `$ErrorActionPreference = 'Stop'"
+  $endMarker = '          $kuduPath = '
+  $scriptStart = $workflow.IndexOf($startMarker, $stepStart, [StringComparison]::Ordinal)
+  $scriptEnd = $workflow.IndexOf($endMarker, $scriptStart, [StringComparison]::Ordinal)
+  if ($stepStart -lt 0 -or $scriptStart -lt 0 -or $scriptEnd -le $scriptStart) { throw 'Could not extract the production baseline identity check from its workflow.' }
+  $scriptText = $workflow.Substring($scriptStart, $scriptEnd - $scriptStart)
+  $scriptText = [regex]::Replace($scriptText, '(?m)^ {10}', '').TrimEnd("`r", "`n")
+  return [scriptblock]::Create($scriptText)
+}
 $subscription = '11111111-1111-1111-1111-111111111111'
 Assert-ValidationTarget $subscription 'falta-gente-val-abcd1234'
 Assert-Throws { Assert-ValidationTarget $subscription 'falta-gente-production' } 'production app'
@@ -127,6 +141,26 @@ try {
   try { Invoke-AzureJson -Arguments @('test') | Out-Null }
   catch { $rejected = $true; if ($_.Exception.Message -like '*sensitive-provider-payload*') { throw 'JSON error leaked secret output.' } }
   if (-not $rejected) { throw 'Expected JSON error rejection.' }
+  $expectedProductionApp = 'falta-gente-val-88b74fe6'
+  $expectedProductionHost = 'falta-gente-val-88b74fe6.azurewebsites.net'
+  $env:AZURE_SUBSCRIPTION_ID = $subscription
+  $env:AZURE_RESOURCE_GROUP = 'offline-test-resource-group'
+  $env:AZURE_FUNCTION_APP_NAME = $expectedProductionApp
+  $baselineIdentityCheck = Get-BaselineIdentityScriptBlock
+  function az { $global:LASTEXITCODE = 0; '{"name":"falta-gente-val-88b74fe6","properties":{"defaultHostName":"falta-gente-val-88b74fe6.azurewebsites.net"}}' }
+  & $baselineIdentityCheck
+  function az { $global:LASTEXITCODE = 0; '{"name":"falta-gente-val-88b74fe6","defaultHostName":"falta-gente-val-88b74fe6.azurewebsites.net"}' }
+  & $baselineIdentityCheck
+  function az { $global:LASTEXITCODE = 0; '{"name":"falta-gente-production","properties":{"defaultHostName":"falta-gente-val-88b74fe6.azurewebsites.net"}}' }
+  Assert-Throws { & $baselineIdentityCheck } 'production baseline rejects mismatched app name'
+  function az { $global:LASTEXITCODE = 0; '{"name":"falta-gente-val-88b74fe6","properties":{"defaultHostName":"unexpected.azurewebsites.net"}}' }
+  Assert-Throws { & $baselineIdentityCheck } 'production baseline rejects mismatched hostname'
+  function az { $global:LASTEXITCODE = 0; '{"name":"falta-gente-val-88b74fe6","defaultHostName":"falta-gente-val-88b74fe6.azurewebsites.net","properties":{"defaultHostName":"unexpected.azurewebsites.net"}}' }
+  Assert-Throws { & $baselineIdentityCheck } 'production baseline rejects conflicting hostnames'
+  function az { $global:LASTEXITCODE = 1; Write-Error 'sensitive-provider-payload'; 'sensitive-provider-payload' }
+  $rejected = $false
+  try { & $baselineIdentityCheck } catch { $rejected = $true; if ($_.Exception.Message -like '*sensitive-provider-payload*') { throw 'Baseline Azure error leaked provider output.' } }
+  if (-not $rejected) { throw 'Expected baseline Azure query failure.' }
   function az { $global:LASTEXITCODE = 0; '{"enabled":false,"sku":"FlexConsumption","kind":"functionapp,linux","defaultHostName":"falta-gente-val-abcd1234.azurewebsites.net"}' }
   Assert-Throws { & (Join-Path $PSScriptRoot 'live-validation.ps1') -SubscriptionId $subscription -AppName 'falta-gente-production' -VaultName 'fg-val-kv-abcd1234' -IsolatedNeonBranchId 'br-offline' } 'live probe production target'
   Assert-Throws { & (Join-Path $PSScriptRoot 'live-validation.ps1') -SubscriptionId $subscription -AppName 'falta-gente-val-abcd1234' -VaultName 'fg-val-kv-abcd1234' -IsolatedNeonBranchId 'br-offline' } 'live probe disabled app'
