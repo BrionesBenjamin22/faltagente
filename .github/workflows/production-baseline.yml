@@ -92,8 +92,10 @@ jobs:
           OPERATION_ID: baseline-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $app = az functionapp show --subscription $env:AZURE_SUBSCRIPTION_ID --resource-group $env:AZURE_RESOURCE_GROUP --name $env:AZURE_FUNCTION_APP_NAME -o json | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $app.name -cne 'falta-gente-val-88b74fe6' -or $app.defaultHostName -cne 'falta-gente-val-88b74fe6.azurewebsites.net') { throw 'Azure Function App identity does not match the approved production target.' }
+          . (Join-Path $PWD 'scripts/azure-functions/deployment-common.ps1')
+          $appResponse = Invoke-AzureJson @('functionapp', 'show', '--subscription', $env:AZURE_SUBSCRIPTION_ID, '--resource-group', $env:AZURE_RESOURCE_GROUP, '--name', $env:AZURE_FUNCTION_APP_NAME)
+          $app = ConvertTo-FunctionAppState $appResponse
+          if ($appResponse.name -cne 'falta-gente-val-88b74fe6' -or $app.defaultHostName -cne 'falta-gente-val-88b74fe6.azurewebsites.net') { throw 'Azure Function App identity does not match the approved production target.' }
           $kuduPath = Join-Path $env:RUNNER_TEMP 'kudu-state.json'
           az storage blob download --auth-mode login --account-name $env:AZURE_PACKAGE_STORAGE_ACCOUNT --container-name $env:AZURE_PACKAGE_CONTAINER --name $env:AZURE_KUDU_STATE_BLOB --file $kuduPath --overwrite --no-progress --only-show-errors | Out-Null
           $kudu = Get-Content -Raw $kuduPath | ConvertFrom-Json

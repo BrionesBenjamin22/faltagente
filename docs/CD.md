@@ -19,6 +19,8 @@ El environment `production` debe permitir sólo `main`. La identidad Azure usa O
 
 Baseline, publicación y rollback fijan `azure/login` al commit `a65d910e8af852a8061c627c456678983e180302`, verificado contra el tag oficial `v2.2.0` y su `action.yml`. La referencia anterior no existía en el repositorio oficial e impedía resolver la acción. `scripts/ci/azure-login-pin.test.mjs` comprueba todas las invocaciones para evitar referencias divergentes; no se cambian la versión prevista, los inputs ni los permisos OIDC.
 
+El baseline consulta la Function App mediante `Invoke-AzureJson`, que distingue fallos de Azure CLI sin mostrar su respuesta completa. Reutiliza `ConvertTo-FunctionAppState` para admitir `defaultHostName` en la raíz o dentro de `properties`, manteniendo la comparación exacta del nombre y dominio aprobados. `deployment.test.ps1` ejecuta el bloque real del workflow con respuestas ficticias planas, anidadas, contradictorias y errores del CLI. La incompatibilidad del formato anidado se reproduce offline; no se afirma que ese fuera el formato de la ejecución remota fallida ni que el baseline productivo ya esté registrado.
+
 Los smokes productivos no crean usuarios ni fixtures. Verifican salud, catálogo, sesión anónima y protecciones de cookies, Origin y CSRF. No hay nuevos endpoints públicos.
 
 ## Activación y evidencia pendientes
