@@ -17,6 +17,8 @@ El ZIP y `manifest.json` identifican el artefacto CI por commit, run y digest. L
 
 El environment `production` debe permitir sólo `main`. La identidad Azure usa OIDC; el token Vercel se guarda como secreto de ese environment. La consulta de `_prisma_migrations` usa una credencial dedicada de lectura en Key Vault. CD no ejecuta DDL, seeds, Terraform ni rotaciones, ni utiliza credenciales locales de `.runtime`.
 
+Baseline, publicación y rollback fijan `azure/login` al commit `a65d910e8af852a8061c627c456678983e180302`, verificado contra el tag oficial `v2.2.0` y su `action.yml`. La referencia anterior no existía en el repositorio oficial e impedía resolver la acción. `scripts/ci/azure-login-pin.test.mjs` comprueba todas las invocaciones para evitar referencias divergentes; no se cambian la versión prevista, los inputs ni los permisos OIDC.
+
 Los smokes productivos no crean usuarios ni fixtures. Verifican salud, catálogo, sesión anónima y protecciones de cookies, Origin y CSRF. No hay nuevos endpoints públicos.
 
 ## Activación y evidencia pendientes
