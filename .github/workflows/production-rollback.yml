@@ -114,6 +114,8 @@ jobs:
         shell: pwsh
         run: |
           ./scripts/azure-functions/preflight-production.ps1 -SubscriptionId $env:AZURE_SUBSCRIPTION_ID -ResourceGroup $env:AZURE_RESOURCE_GROUP -AppName $env:AZURE_FUNCTION_APP_NAME -VaultName $env:AZURE_KEY_VAULT_NAME -StorageAccountName $env:AZURE_PACKAGE_STORAGE_ACCOUNT -PackageContainer $env:AZURE_PACKAGE_CONTAINER -KuduStateBlobName $env:AZURE_KUDU_STATE_BLOB -NeonBranchId $env:NEON_BRANCH_ID -NeonEndpointId $env:NEON_ENDPOINT_ID -DatabaseName $env:NEON_DATABASE -MigrationSecretName $env:AZURE_MIGRATION_SECRET_NAME
+      - name: Generate Prisma Client for migration preflight
+        run: pnpm --filter api db:generate
       - name: Require rollback target schema to match applied migrations
         shell: bash
         env:
