@@ -24,6 +24,7 @@ test('artifact provenance matches the commit, CI run, and ZIP digest', async () 
     const packagePath = join(dir, 'azure-functions.zip');
     const manifestPath = join(dir, 'manifest.json');
     writeFileSync(packagePath, archive);
+    writeFileSync(`${packagePath}.sha256`, `${createHash('sha256').update(archive).digest('hex')}  azure-functions.zip\n`);
     writeFileSync(manifestPath, JSON.stringify({ schemaVersion: 1, commit: 'a'.repeat(40), ciRunId: '42', ciRunAttempt: '2', package: { file: 'azure-functions.zip', sha256: createHash('sha256').update(archive).digest('hex') } }));
     assert.deepEqual(await verifyCiArtifact({ packagePath, manifestPath, expectedCommit: 'a'.repeat(40), expectedRunId: '42' }), {
       commit: 'a'.repeat(40), ciRunId: '42', ciRunAttempt: '2', sha256: createHash('sha256').update(archive).digest('hex'),
@@ -31,6 +32,9 @@ test('artifact provenance matches the commit, CI run, and ZIP digest', async () 
     await assert.rejects(verifyCiArtifact({ packagePath, manifestPath, expectedCommit: 'b'.repeat(40), expectedRunId: '42' }), /provenance/);
     writeFileSync(packagePath, 'modified');
     await assert.rejects(verifyCiArtifact({ packagePath, manifestPath, expectedCommit: 'a'.repeat(40), expectedRunId: '42' }), /digest/);
+    writeFileSync(packagePath, archive);
+    writeFileSync(`${packagePath}.sha256`, `${'0'.repeat(64)}  azure-functions.zip\n`);
+    await assert.rejects(verifyCiArtifact({ packagePath, manifestPath, expectedCommit: 'a'.repeat(40), expectedRunId: '42' }), /checksum sidecar/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -194,6 +198,7 @@ test('release publication resumes after API failure and stays idempotent on retr
     const names = ['azure-functions.zip', 'azure-functions.zip.sha256', 'release-manifest.json'];
     const assetPaths = names.map((name) => join(dir, name));
     assetPaths.forEach((path, i) => writeFileSync(path, `asset-${i}`));
+    writeFileSync(assetPaths[1], `${createHash('sha256').update('asset-0').digest('hex')}  azure-functions.zip\n`);
     const notesPath = join(dir, 'notes.md'); writeFileSync(notesPath, 'notes');
     const state = { tagCommit: null, release: null, failCreate: true, commands: [] };
     const runGh = (args, options = {}) => {
@@ -224,6 +229,9 @@ test('release publication resumes after API failure and stays idempotent on retr
       throw new Error(`Unexpected gh command: ${args.join(' ')}`);
     };
     const input = { tag: 'v1.2.3', commit: 'a'.repeat(40), repository: 'org/repo', assetPaths, notesPath, runGh };
+    writeFileSync(assetPaths[1], `${'0'.repeat(64)}  azure-functions.zip\n`);
+    assert.throws(() => publishRelease(input), /checksum sidecar/);
+    writeFileSync(assetPaths[1], `${createHash('sha256').update('asset-0').digest('hex')}  azure-functions.zip\n`);
     assert.throws(() => publishRelease(input), /simulated GitHub API outage/);
     assert.equal(state.release, null, 'API create failure must leave no falsely published release');
     assert.deepEqual(publishRelease(input), { tag: 'v1.2.3', commit: 'a'.repeat(40), published: true });

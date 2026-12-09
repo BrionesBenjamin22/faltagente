@@ -7,14 +7,18 @@ export async function verifyCiArtifact({ packagePath, manifestPath, expectedComm
   if (!/^[0-9a-f]{40}$/.test(expectedCommit ?? '') || !/^\d+$/.test(expectedRunId ?? '')) {
     throw new Error('A full commit SHA and CI run ID are required.');
   }
-  const [manifestText, packageBytes] = await Promise.all([
+  const [manifestText, packageBytes, checksumText] = await Promise.all([
     readFile(manifestPath, 'utf8'),
     readFile(packagePath),
+    readFile(`${packagePath}.sha256`, 'utf8'),
   ]);
   let manifest;
   try { manifest = JSON.parse(manifestText); }
   catch { throw new Error('The CI artifact manifest is invalid JSON.'); }
   const digest = createHash('sha256').update(packageBytes).digest('hex');
+  if (checksumText.trimEnd() !== `${digest}  azure-functions.zip`) {
+    throw new Error('The artifact checksum sidecar does not match the package digest.');
+  }
   if (manifest.schemaVersion !== 1 || manifest.commit !== expectedCommit ||
       manifest.ciRunId !== expectedRunId || !/^\d+$/.test(manifest.ciRunAttempt ?? '') ||
       manifest.package?.file !== 'azure-functions.zip' || manifest.package?.sha256 !== digest) {
