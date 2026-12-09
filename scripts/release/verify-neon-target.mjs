@@ -4,19 +4,36 @@ import { pathToFileURL } from 'node:url';
 
 const API = 'https://console.neon.tech/api/v2';
 
-async function getJson(path, { apiKey, fetchImpl }) {
-  let response;
-  try {
-    response = await fetchImpl(`${API}${path}`, {
-      method: 'GET',
-      headers: { accept: 'application/json', authorization: `Bearer ${apiKey}` },
-      signal: AbortSignal.timeout(10_000),
-    });
-  } catch {
-    throw new Error('Neon target verification request failed.');
+function requestError(resource, detail) {
+  return new Error(`Neon API GET ${resource} ${detail}.`);
+}
+
+async function getJson(resource, path, { apiKey, fetchImpl }) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let response;
+    try {
+      response = await fetchImpl(`${API}${path}`, {
+        method: 'GET',
+        headers: { accept: 'application/json', authorization: `Bearer ${apiKey}` },
+        signal: AbortSignal.timeout(10_000),
+      });
+    } catch (error) {
+      const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+      throw requestError(resource, timedOut ? 'timed out' : 'failed due to a network error');
+    }
+    if (!response.ok) {
+      const status = Number.isInteger(response.status) ? `HTTP ${response.status}` : 'an HTTP error';
+      if (attempt === 0 && (response.status === 429 || response.status >= 500)) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        continue;
+      }
+      throw requestError(resource, `failed (${status})`);
+    }
+    try { return await response.json(); } catch {
+      throw requestError(resource, `returned invalid JSON (HTTP ${response.status})`);
+    }
   }
-  if (!response.ok) throw new Error('Neon target verification request failed.');
-  try { return await response.json(); } catch { throw new Error('Neon target verification response was invalid.'); }
+  throw requestError(resource, 'failed after a transient HTTP error');
 }
 
 export async function verifyNeonTarget({ apiKey, projectId, branchId, endpointId, databaseName, fetchImpl = fetch, now = new Date() }) {
@@ -26,10 +43,10 @@ export async function verifyNeonTarget({ apiKey, projectId, branchId, endpointId
   const p = encodeURIComponent(projectId);
   const b = encodeURIComponent(branchId);
   const [projectResponse, branchResponse, endpointResponse, databaseResponse] = await Promise.all([
-    getJson(`/projects/${p}`, { apiKey, fetchImpl }),
-    getJson(`/projects/${p}/branches/${b}`, { apiKey, fetchImpl }),
-    getJson(`/projects/${p}/endpoints`, { apiKey, fetchImpl }),
-    getJson(`/projects/${p}/branches/${b}/databases`, { apiKey, fetchImpl }),
+    getJson('project', `/projects/${p}`, { apiKey, fetchImpl }),
+    getJson('branch', `/projects/${p}/branches/${b}`, { apiKey, fetchImpl }),
+    getJson('branch endpoints', `/projects/${p}/branches/${b}/endpoints`, { apiKey, fetchImpl }),
+    getJson('branch databases', `/projects/${p}/branches/${b}/databases`, { apiKey, fetchImpl }),
   ]);
   const project = projectResponse?.project;
   const branch = branchResponse?.branch;
