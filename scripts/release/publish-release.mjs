@@ -15,6 +15,16 @@ function gh(args, { allowFailure = false } = {}) {
 
 function sha256(path) { return createHash('sha256').update(readFileSync(path)).digest('hex'); }
 
+function verifyPackageChecksum(assetPaths) {
+  const packagePath = assetPaths.find((path) => basename(path) === 'azure-functions.zip');
+  const checksumPath = assetPaths.find((path) => basename(path) === 'azure-functions.zip.sha256');
+  const digest = sha256(packagePath);
+  const checksum = readFileSync(checksumPath, 'utf8').trimEnd();
+  if (checksum !== `${digest}  azure-functions.zip`) {
+    throw new Error('The API package checksum sidecar does not match the package bytes.');
+  }
+}
+
 function resolveTag(tag, commit, repository, runGh) {
   const ref = runGh(['api', `repos/${repository}/git/ref/tags/${tag}`, '--jq', '.object.sha'], { allowFailure: true });
   if (ref) {
@@ -55,6 +65,7 @@ export function publishRelease({ tag, commit, repository, assetPaths, notesPath,
     throw new Error('Release must include the API ZIP, its checksum, and deployment manifest.');
   }
   for (const path of assetPaths) readFileSync(path);
+  verifyPackageChecksum(assetPaths);
   resolveTag(tag, commit, repository, runGh);
   const state = verifyAssets(tag, repository, assetPaths, runGh);
   if (!state.exists) {
