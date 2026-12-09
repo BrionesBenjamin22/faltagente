@@ -127,6 +127,8 @@ jobs:
           -NeonEndpointId $env:NEON_ENDPOINT_ID
           -DatabaseName $env:NEON_DATABASE
           -MigrationSecretName $env:AZURE_MIGRATION_SECRET_NAME
+      - name: Generate Prisma Client for migration preflight
+        run: pnpm --filter api db:generate
       - name: Check migrations with dedicated read-only credential
         shell: bash
         env:

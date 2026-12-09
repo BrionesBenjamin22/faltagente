@@ -53,3 +53,17 @@ test('candidate selection policy runs from a fresh checkout and still rejects PR
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test('production release and rollback generate Prisma Client before importing it for migration preflight', () => {
+  for (const path of [
+    '../../.github/workflows/deploy-production.yml',
+    '../../.github/workflows/production-rollback.yml',
+  ]) {
+    const source = readFileSync(new URL(path, import.meta.url), 'utf8');
+    const generate = source.indexOf('pnpm --filter api db:generate');
+    const check = source.indexOf('node scripts/release/check-migrations.mjs');
+    assert.notEqual(generate, -1, `${path} must generate Prisma Client`);
+    assert.notEqual(check, -1, `${path} must run the migration preflight`);
+    assert.ok(generate < check, `${path} must generate Prisma Client before the migration preflight imports it`);
+  }
+});
