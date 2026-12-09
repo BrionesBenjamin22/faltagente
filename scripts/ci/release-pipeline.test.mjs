@@ -159,7 +159,7 @@ test('Neon target evidence is fetched fresh from the live read-only API and mism
   const fixtures = {
     '/projects/proj': { project: { id: 'proj' } },
     '/projects/proj/branches/br-prod': { branch: { id: 'br-prod', project_id: 'proj' } },
-    '/projects/proj/endpoints': { endpoints: [{ id: 'ep-prod', branch_id: 'br-prod', host: 'ep-prod.c-2.sa-east-1.aws.neon.tech' }] },
+    '/projects/proj/branches/br-prod/endpoints': { endpoints: [{ id: 'ep-prod', branch_id: 'br-prod', host: 'ep-prod.c-2.sa-east-1.aws.neon.tech' }] },
     '/projects/proj/branches/br-prod/databases': { databases: [{ name: 'neondb', branch_id: 'br-prod' }] },
   };
   const fetchImpl = async (url, init) => {
@@ -180,8 +180,59 @@ test('Neon target evidence is fetched fresh from the live read-only API and mism
   };
   await assert.rejects(verifyNeonTarget({ apiKey: 'offline-test-key', projectId: 'wrong', branchId: 'br-prod', endpointId: 'ep-prod', databaseName: 'neondb', fetchImpl: mismatchedProjectFetch }), /does not match configured production/);
   await assert.rejects(verifyNeonTarget({ apiKey: 'offline-test-key', projectId: 'proj', branchId: 'br-prod', endpointId: 'ep-wrong', databaseName: 'neondb', fetchImpl }), /does not match configured production/);
-  const failingFetch = async () => ({ ok: false, json: async () => ({ message: 'do not expose' }) });
-  await assert.rejects(verifyNeonTarget({ apiKey: 'offline-test-key', projectId: 'proj', branchId: 'br-prod', endpointId: 'ep-prod', databaseName: 'neondb', fetchImpl: failingFetch }), /request failed/);
+  const verifyWithFetch = (fetch) => verifyNeonTarget({ apiKey: 'offline-test-key', projectId: 'proj', branchId: 'br-prod', endpointId: 'ep-prod', databaseName: 'neondb', fetchImpl: fetch });
+  for (const [resourcePath, resourceName] of [
+    ['/projects/proj', 'project'],
+    ['/projects/proj/branches/br-prod', 'branch'],
+    ['/projects/proj/branches/br-prod/endpoints', 'branch endpoints'],
+    ['/projects/proj/branches/br-prod/databases', 'branch databases'],
+  ]) {
+    for (const status of [401, 403, 404]) {
+      const errorFetch = async (url) => {
+        const path = new URL(url).pathname.replace('/api/v2', '');
+        return path === resourcePath
+          ? { ok: false, status, json: async () => ({ message: 'sensitive response body' }) }
+          : { ok: true, status: 200, json: async () => fixtures[path] };
+      };
+      await assert.rejects(verifyWithFetch(errorFetch), (error) => {
+        assert.match(error.message, new RegExp(`GET ${resourceName} failed \\(HTTP ${status}\\)`));
+        assert.doesNotMatch(error.message, /\bproj\b|br-prod|ep-prod|offline-test-key|sensitive response|https?:/);
+        return true;
+      });
+    }
+  }
+  for (const status of [429, 500, 503]) {
+    let attempts = 0;
+    const transientFetch = async (url) => {
+      const path = new URL(url).pathname.replace('/api/v2', '');
+      if (path === '/projects/proj') {
+        attempts += 1;
+        if (attempts < 2 || status === 503) return { ok: false, status, json: async () => ({ message: 'sensitive response body' }) };
+      }
+      return { ok: true, status: 200, json: async () => fixtures[path] };
+    };
+    if (status === 429 || status === 500) {
+      await assert.doesNotReject(verifyWithFetch(transientFetch));
+      assert.equal(attempts, 2, `HTTP ${status} should be retried exactly once`);
+    } else {
+      await assert.rejects(verifyWithFetch(transientFetch), /GET project failed \(HTTP 503\)/);
+      assert.equal(attempts, 2, 'HTTP 503 should be retried exactly once');
+    }
+  }
+  for (const [name, expected] of [['TimeoutError', /project timed out/], ['TypeError', /project failed due to a network error/]]) {
+    const networkFetch = async () => { throw Object.assign(new Error('https://private.example/path?token=secret'), { name }); };
+    await assert.rejects(verifyWithFetch(networkFetch), (error) => {
+      assert.match(error.message, expected);
+      assert.doesNotMatch(error.message, /private\.example|token=secret/);
+      return true;
+    });
+  }
+  const invalidJsonFetch = async () => ({ ok: true, status: 200, json: async () => { throw new Error('sensitive parser detail'); } });
+  await assert.rejects(verifyWithFetch(invalidJsonFetch), (error) => {
+    assert.match(error.message, /GET project returned invalid JSON \(HTTP 200\)/);
+    assert.doesNotMatch(error.message, /sensitive parser detail/);
+    return true;
+  });
 });
 
 test('migration CLI executes portably on Windows and fails closed when read-only DB config is absent', () => {
