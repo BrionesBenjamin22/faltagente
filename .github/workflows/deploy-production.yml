@@ -151,11 +151,24 @@ jobs:
           AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           OPERATION_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
-          $argsState = @('-Action','read','-StorageAccountName',$env:AZURE_PACKAGE_STORAGE_ACCOUNT,'-ContainerName',$env:AZURE_PACKAGE_CONTAINER,'-BlobName',$env:AZURE_PRODUCTION_STATE_BLOB,'-OperationId',$env:OPERATION_ID,'-AllowMissing')
-          $record = (& ./scripts/azure-functions/production-state.ps1 @argsState | ConvertFrom-Json)
+          $readStateParameters = @{
+            Action = 'read'
+            StorageAccountName = $env:AZURE_PACKAGE_STORAGE_ACCOUNT
+            ContainerName = $env:AZURE_PACKAGE_CONTAINER
+            BlobName = $env:AZURE_PRODUCTION_STATE_BLOB
+            OperationId = $env:OPERATION_ID
+            AllowMissing = $true
+          }
+          $record = (& ./scripts/azure-functions/production-state.ps1 @readStateParameters | ConvertFrom-Json)
           if ($record.current -and $record.current.version -notmatch '^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw 'Production state version is malformed; reconcile before rollout.' }
-          $begin = @('-Action','begin','-StorageAccountName',$env:AZURE_PACKAGE_STORAGE_ACCOUNT,'-ContainerName',$env:AZURE_PACKAGE_CONTAINER,'-BlobName',$env:AZURE_PRODUCTION_STATE_BLOB,'-OperationId',$env:OPERATION_ID)
-          & ./scripts/azure-functions/production-state.ps1 @begin
+          $beginStateParameters = @{
+            Action = 'begin'
+            StorageAccountName = $env:AZURE_PACKAGE_STORAGE_ACCOUNT
+            ContainerName = $env:AZURE_PACKAGE_CONTAINER
+            BlobName = $env:AZURE_PRODUCTION_STATE_BLOB
+            OperationId = $env:OPERATION_ID
+          }
+          & ./scripts/azure-functions/production-state.ps1 @beginStateParameters
           if ($record.current) {
             "version=$($record.current.version)" >> $env:GITHUB_OUTPUT
             "commit=$($record.current.commit)" >> $env:GITHUB_OUTPUT

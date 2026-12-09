@@ -20,5 +20,6 @@ foreach ($script in $scripts) {
 }
 & (Join-Path $PSScriptRoot 'production.test.ps1')
 & (Join-Path $PSScriptRoot 'production-state.test.ps1')
+& (Join-Path $PSScriptRoot 'production-state-arguments.test.ps1')
 & (Join-Path $PSScriptRoot 'deployment.test.ps1')
 Write-Output 'PowerShell scripts parsed and deployment guards passed.'
