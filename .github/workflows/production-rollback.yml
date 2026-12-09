@@ -169,7 +169,6 @@ jobs:
           node scripts/release/production-smoke.mjs --wait-ready
           npm install --global "vercel@$VERCEL_CLI_VERSION"
           cd apps/web
-          vercel link --yes --project "$VERCEL_PROJECT_ID" --scope "$VERCEL_ORG_ID"
           vercel promote "$(node -p "require('$RUNNER_TEMP/rollback/release-manifest.json').vercelDeploymentUrl")" --yes
       - name: Verify public browser flow and observe for ten minutes
         shell: bash

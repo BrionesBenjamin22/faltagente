@@ -212,7 +212,6 @@ jobs:
         run: |
           set -euo pipefail
           cd apps/web
-          vercel link --yes --project "$VERCEL_PROJECT_ID" --scope "$VERCEL_ORG_ID"
           vercel pull --yes --environment=production
           vercel build --prod
           output="$(vercel deploy --prebuilt --prod --skip-domain --yes --meta "githubCommitSha=$CANDIDATE")"
