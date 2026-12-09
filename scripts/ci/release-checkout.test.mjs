@@ -67,3 +67,18 @@ test('production release and rollback generate Prisma Client before importing it
     assert.ok(generate < check, `${path} must generate Prisma Client before the migration preflight imports it`);
   }
 });
+
+test('Vercel production workflows target the configured project without user-scoped link resolution', () => {
+  for (const [path, requiredCommands] of [
+    ['../../.github/workflows/deploy-production.yml', ['vercel pull --yes --environment=production', 'vercel build --prod', 'vercel deploy --prebuilt --prod', 'vercel inspect']],
+    ['../../.github/workflows/production-rollback.yml', ['vercel promote']],
+  ]) {
+    const source = readFileSync(new URL(path, import.meta.url), 'utf8');
+    assert.match(source, /VERCEL_ORG_ID:\s*\$\{\{ vars\.VERCEL_ORG_ID \}\}/, `${path} must target the configured team`);
+    assert.match(source, /VERCEL_PROJECT_ID:\s*\$\{\{ vars\.VERCEL_PROJECT_ID \}\}/, `${path} must target the configured project`);
+    assert.doesNotMatch(source, /vercel link\b|--scope\s+"\$VERCEL_ORG_ID"/, `${path} must not trigger user-level scope resolution`);
+    for (const command of requiredCommands) {
+      assert.ok(source.includes(command), `${path} must retain ${command}`);
+    }
+  }
+});
